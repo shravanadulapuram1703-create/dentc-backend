@@ -211,6 +211,10 @@ class Office(Base, IntPKMixin, TimestampMixin):
         Boolean, default=False, server_default=sa_false(), nullable=False
     )
     appointnow_payment_amount: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
+    # SMS-AUTO-1: per-office override of the tenant's "a NO reply cancels the
+    # appointment" setting (account_communications.sms_auto_cancel_on_no).
+    # NULL = inherit.
+    sms_auto_cancel_on_no: Mapped[bool | None] = mapped_column(Boolean)
     # OFF-QA-16: a *deleted* office (``DELETE /offices/{id}``) as opposed to one
     # set Inactive on the Info tab — both are ``is_active=false``, only a delete
     # stamps these. Cleared on reactivate. ``deleted_operatory_ids`` are the

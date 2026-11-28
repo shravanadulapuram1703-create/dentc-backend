@@ -60,6 +60,12 @@ settings.JIRA_BASE_URL = None
 settings.RC_APP_CLIENT_ID = None
 settings.RC_APP_CLIENT_SECRET = None
 settings.RC_USER_JWT = None
+# The webhook guards too: a real RC_WEBHOOK_SECRET / verification token in a
+# developer's ``.env`` would 403 every webhook test (they post to a
+# throwaway path secret); tests that want them set them with monkeypatch.
+settings.RC_WEBHOOK_SECRET = None
+settings.RC_WEBHOOK_VERIFICATION_TOKEN = None
+settings.RC_DEFAULT_FROM = None
 
 # And for the email transports. ``sendgrid_client.is_configured()`` gates the
 # patient-email path the same way Twilio gates SMS; ``email.graph_is_configured()``

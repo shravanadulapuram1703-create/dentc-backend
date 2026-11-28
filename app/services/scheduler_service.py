@@ -165,7 +165,11 @@ def list_scheduler_appointments(
     if provider_id is not None:  # SCHED/MP-7/Reports-G8: server-side provider scoping
         stmt = stmt.where(Appointment.provider_id == provider_id)
     if status is not None:
-        stmt = stmt.where(Appointment.status == status)
+        # SMS-AUTO-6: case/separator-blind, so a filter written as
+        # "confirmed" still finds rows stored before normalisation.
+        from app.services.appointment_status import canonical_status
+
+        stmt = stmt.where(func.lower(Appointment.status) == canonical_status(status).lower())
     if date_from is not None:
         stmt = stmt.where(Appointment.date >= date_from)
     if date_to is not None:
@@ -306,9 +310,33 @@ def update_status(
     add_to_call_list: bool | None = None, actor_id: int | None = None,
 ) -> Appointment:
     appt = _appointment_in_tenant(db, appt_id, tenant_id)
+    apply_status(
+        db, appt, status, cancellation_note=cancellation_note,
+        cancellation_reason=cancellation_reason, add_to_call_list=add_to_call_list,
+        actor_id=actor_id,
+    )
+    db.commit()
+    db.refresh(appt)
+    return appt
+
+
+def apply_status(
+    db: Session, appt: Appointment, status: str,
+    *, cancellation_note: str | None = None, cancellation_reason: str | None = None,
+    add_to_call_list: bool | None = None, actor_id: int | None = None,
+) -> Appointment:
+    """The status transition without the commit — shared by the scheduler
+    PATCH and the SMS reply webhook (SMS-AUTO-1), so a texted NO releases the
+    plan items it booked exactly like a Cancel click does.
+
+    SMS-AUTO-6: the stored status is folded onto the canonical spelling
+    (``appointment_status.canonical_status``) so reports never depend on casing.
+    """
+    from app.services.appointment_status import canonical_status
+
     was_live = not appt.is_archived and not appt.is_cancelled
     normalized = status.strip().lower().replace(" ", "_").replace("-", "_")
-    appt.status = status
+    appt.status = canonical_status(status)
     stamp_field = _STATUS_STAMP.get(normalized)
     if stamp_field is not None:
         setattr(appt, stamp_field, datetime.now(timezone.utc))
@@ -325,11 +353,11 @@ def update_status(
         appt.updated_by = actor_id
     # PLAN-APPT-1: cancelling releases the plan items it booked (they go back to
     # the status they held before); un-cancelling books them again.
+    if hasattr(appt, "updated_at"):
+        appt.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
     from app.services.appointment_service import sync_appointment_items
 
     sync_appointment_items(db, appt, was_live=was_live)
-    db.commit()
-    db.refresh(appt)
     return appt
 
 

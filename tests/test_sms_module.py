@@ -244,17 +244,30 @@ def test_webhook_secret_enforced_when_configured(client, seed, monkeypatch):
     event = _inbound_event("rc-in1", body="hello")
     r = client.post("http://testserver/api/v1/sms/webhooks/ringcentral/wrong-secret", json=event)
     assert r.status_code == 403 and r.json()["error"]["code"] == "ringcentral_webhook_secret_invalid"
-    r = client.post("http://testserver/api/v1/sms/webhooks/ringcentral/real-secret", json=event)
+    # RC-BE-3: with a secret set, every delivery must also carry the
+    # verification token registered on the subscription (derived from it).
+    good = "http://testserver/api/v1/sms/webhooks/ringcentral/real-secret"
+    r = client.post(good, json=event)
+    assert r.status_code == 403 and r.json()["error"]["code"] == "ringcentral_webhook_token_invalid"
+    r = client.post(good, json=event, headers={"Verification-Token": "nope"})
+    assert r.status_code == 403
+    token = ringcentral_client.webhook_verification_token()
+    assert token and token != "real-secret" and len(token) <= ringcentral_client.MAX_VERIFICATION_TOKEN_LENGTH
+    r = client.post(good, json=event, headers={"Verification-Token": token})
     assert r.status_code == 200
 
 
-def test_webhook_validation_token_handshake_echoed(client, seed):
+def test_webhook_validation_token_handshake_echoed(client, seed, monkeypatch):
     """RingCentral's subscription-validation request: whatever Validation-Token
-    it sends must come back unchanged, regardless of the (wrong, here) secret
-    in the path — the handshake happens before the secret check."""
+    it sends comes back unchanged (JSON content type) — but only on the URL
+    carrying the right secret, so the route is no open echo service."""
     r = client.post(WEBHOOK_URL, headers={"Validation-Token": "rc-handshake-abc"})
     assert r.status_code == 200
     assert r.headers["Validation-Token"] == "rc-handshake-abc"
+    assert r.headers["content-type"].startswith("application/json")
+    monkeypatch.setattr(settings, "RC_WEBHOOK_SECRET", "real-secret")
+    r = client.post(WEBHOOK_URL, headers={"Validation-Token": "rc-handshake-abc"})
+    assert r.status_code == 403
 
 
 def test_inbound_reply_attaches_and_confirms_appointment(client, db_session, seed):
@@ -299,15 +312,20 @@ def test_inbound_reschedule_and_cancel_flags(client, db_session, seed):
     db_session.refresh(row)
     assert row.reply_intent == "reschedule" and row.needs_attention is True
 
-    # New outbound, then "no" → flagged for staff, appointment NOT cancelled.
+    assert row.action_taken == "added_to_call_list" and row.action_appointment_id == "APPT-S1"
+
+    # New outbound, then "no" to an appointment that has already passed (the
+    # seed's is in September) → flagged for staff, NOT cancelled (SMS-AUTO-1
+    # only acts on an upcoming appointment), and the reason is recorded.
     r = client.post("/api/v1/sms/send", json=_send_payload(seed, message_type="appointment_reminder", client_id="r2"))
     out2 = r.json()["id"]
     client.post(WEBHOOK_URL, json=_inbound_event("rc-n", body="No, cancel it"))
     row2 = db_session.get(SmsMessage, out2)
     db_session.refresh(row2)
     assert row2.reply_intent == "cancel" and row2.needs_attention is True
+    assert row2.action_taken is None and "passed" in (row2.action_error or "")
     db_session.refresh(appt)
-    assert appt.status == "Scheduled"
+    assert appt.status == "Scheduled" and not appt.is_cancelled
 
 
 def test_inbound_stop_and_start_keywords(client, db_session, seed):
@@ -373,9 +391,303 @@ def test_status_webhook_idempotent(client, db_session, seed, ringcentral_live):
     client.post(WEBHOOK_URL, json=_status_event(
         sid, "DeliveryFailed", error_code="MSG-410", error_message="Unreachable destination"))
     db_session.refresh(row)
-    assert row.send_status == "deliveryfailed" and row.error_code == "MSG-410"
+    # RC-BE-8: RingCentral's DeliveryFailed lands as the canonical "undelivered".
+    assert row.send_status == "undelivered" and row.error_code == "MSG-410"
     # Unknown id is a no-op, still 2xx (RingCentral must not retry).
     assert client.post(WEBHOOK_URL, json=_status_event("rc-nope", "Delivered")).status_code == 200
+
+
+# ── RingCentral Phase 1 (docs/ringcentral/RINGCENTRAL_INTEGRATION_PLAN.md) ──
+def test_webhook_secret_is_redacted_from_logged_paths():
+    from app.core.logging import redact_path
+
+    assert redact_path("/api/v1/sms/webhooks/ringcentral/s3cr3t-Value") == (
+        "/api/v1/sms/webhooks/ringcentral/***")
+    assert redact_path("/api/v1/patients/7") == "/api/v1/patients/7"
+
+
+def test_canonical_status_mapping():
+    """RC-BE-8: RingCentral MessageStatusEnum → app vocabulary."""
+    cs = ringcentral_client.canonical_status
+    assert cs("Queued") == "queued" and cs("Sent") == "sent" and cs("Delivered") == "delivered"
+    assert cs("DeliveryFailed") == "undelivered" and cs("SendingFailed") == "failed"
+    assert cs("Received") == "received" and cs("") is None and cs("Bogus") is None
+    # Pre-canonical rows still rank as terminal.
+    assert ringcentral_client.status_rank("deliveryfailed") == ringcentral_client.status_rank("failed")
+    assert set(sms_service.metadata()["send_statuses"]) == {
+        "queued", "sent", "delivered", "undelivered", "failed", "received"}
+
+
+def test_send_live_stores_canonical_status(client, db_session, seed, monkeypatch, ringcentral_live):
+    monkeypatch.setattr(ringcentral_client, "send_message", lambda **kw: {
+        "id": 991, "status": "SendingFailed", "num_segments": 2,
+        "error_code": None, "error_message": None})
+    r = client.post("/api/v1/sms/send", json=_send_payload(seed, client_id="canon1"))
+    assert r.status_code == 201
+    assert r.json()["send_status"] == "failed" and r.json()["segments"] == 2
+
+
+def test_instant_sms_event_routes_inbound(client, db_session, seed):
+    """RC-BE-1: an inbound text arrives on the instant feed with the full
+    InstantMessageEventBody and the notification's own ``event`` URI."""
+    r = client.post("/api/v1/sms/send", json=_send_payload(
+        seed, message_type="appointment_reminder", client_id="inst1"))
+    out_id = r.json()["id"]
+    notification = {
+        "uuid": "u-1", "subscriptionId": "sub-1", "timestamp": "2026-11-26T15:00:00.000Z",
+        "event": "/restapi/v1.0/account/123/extension/456/message-store/instant?type=SMS",
+        "body": {
+            "id": "rc-inst-1", "type": "SMS", "direction": "Inbound", "messageStatus": "Received",
+            "from": {"phoneNumber": PATIENT_E164}, "to": [{"phoneNumber": OFFICE_NUMBER}],
+            "subject": "Yes", "readStatus": "Unread", "creationTime": "2026-11-26T15:00:00.000Z",
+        },
+    }
+    assert client.post(WEBHOOK_URL, json=notification).status_code == 200
+    row = db_session.get(SmsMessage, out_id)
+    db_session.refresh(row)
+    assert row.reply_text == "Yes" and row.reply_intent == "confirm"
+    assert row.reply_twilio_sid == "rc-inst-1"
+
+
+def test_message_store_change_reads_status_back(client, db_session, seed, monkeypatch, ringcentral_live):
+    """RC-BE-1: the message-store feed carries only change counts, so an SMS
+    change makes the backend read pending outbound rows back from RingCentral."""
+    r = client.post("/api/v1/sms/send", json=_send_payload(seed, client_id="chg1"))
+    sid = r.json()["twilio_sid"]
+    fetched: list[str] = []
+
+    def fake_get(message_id):
+        fetched.append(str(message_id))
+        return {"id": message_id, "direction": "Outbound", "messageStatus": "Delivered",
+                "segmentCount": 1}
+
+    monkeypatch.setattr(ringcentral_client, "get_message", fake_get)
+    summary = lambda kind: {  # noqa: E731
+        "event": "/restapi/v1.0/account/123/extension/456/message-store",
+        "body": {"extensionId": "456", "lastUpdated": "2026-11-26T15:00:00.000Z",
+                 "changes": [{"type": kind, "updatedCount": 1}]},
+    }
+    # A Fax/VoiceMail change does not trigger a read-back.
+    assert client.post(WEBHOOK_URL, json=summary("Fax")).status_code == 200
+    assert fetched == []
+    assert client.post(WEBHOOK_URL, json=summary("SMS")).status_code == 200
+    assert fetched == [sid]
+    row = db_session.query(SmsMessage).one()
+    db_session.refresh(row)
+    assert row.send_status == "delivered" and row.delivered_on is not None
+    # Delivered is terminal → the next change reads nothing.
+    client.post(WEBHOOK_URL, json=summary("SMS"))
+    assert fetched == [sid]
+
+
+def test_status_sweep_bounds_and_rate_limit(db_session, seed, monkeypatch, ringcentral_live):
+    tid = seed["tid"]
+    now = datetime.now(UTC).replace(tzinfo=None)
+    for i, age_h in enumerate((1, 2, 30)):
+        db_session.add(SmsMessage(
+            tenant_id=tid, patient_id=seed["patient"].id, direction="outbound", send_status="sent",
+            sent_text=f"t{i}", sent_phone=PATIENT_E164, twilio_sid=f"sw{i}",
+            sent_at=now - timedelta(hours=age_h)))
+    db_session.commit()
+    calls: list[str] = []
+
+    def fake_get(message_id):
+        calls.append(message_id)
+        if len(calls) == 1:
+            return {"id": message_id, "messageStatus": "DeliveryFailed", "deliveryErrorCode": "SMS-UP-410"}
+        raise RingCentralError("Too many requests", error_code="CMN-301", status_code=429, retry_after=42)
+
+    monkeypatch.setattr(ringcentral_client, "get_message", fake_get)
+    out = sms_service.sweep_pending_statuses(db_session)
+    # The 30 h-old row is outside the window; the sweep stops at the 429.
+    assert calls == ["sw1", "sw0"]
+    assert out["status"] == "rate_limited" and out["retry_after"] == 42 and out["updated"] == 1
+    row = db_session.query(SmsMessage).filter_by(twilio_sid="sw1").one()
+    assert row.send_status == "undelivered" and row.error_code == "SMS-UP-410" and row.error_message
+
+
+def test_ensure_subscription_lifecycle(client, db_session, seed, monkeypatch, ringcentral_live):
+    """RC-BE-2/3: create with both filters + verification token, stay current,
+    renew near expiry, and re-create when the filters are outdated."""
+    from app.db.models import RingCentralSubscription
+
+    monkeypatch.setattr(settings, "PUBLIC_API_BASE_URL", "https://api.example.test")
+    monkeypatch.setattr(settings, "RC_WEBHOOK_SECRET", "s3cret")
+    log: list[tuple] = []
+
+    def fake_create(**kw):
+        log.append(("create", tuple(kw["event_filters"]), kw["verification_token"]))
+        return {"id": f"sub-{len(log)}", "expirationTime": "2099-01-01T00:00:00.000Z"}
+
+    monkeypatch.setattr(ringcentral_client, "create_subscription", fake_create)
+    monkeypatch.setattr(ringcentral_client, "renew_subscription", lambda sid: (
+        log.append(("renew", sid)) or {"id": sid, "expirationTime": "2099-06-01T00:00:00.000Z"}))
+    monkeypatch.setattr(ringcentral_client, "delete_subscription", lambda sid: log.append(("delete", sid)))
+
+    r = client.get("/api/v1/sms/gateway")
+    assert r.json()["subscription"]["status"] == "missing"
+
+    first = sms_service.ensure_subscription(db_session)
+    assert first["status"] == "created"
+    assert log[0] == ("create", ringcentral_client.SMS_EVENT_FILTERS,
+                      ringcentral_client.webhook_verification_token())
+    assert ringcentral_client.INSTANT_SMS_FILTER in log[0][1]
+    assert sms_service.ensure_subscription(db_session)["status"] == "current"
+
+    row = db_session.query(RingCentralSubscription).one()
+    row.expires_at = datetime.now(UTC).replace(tzinfo=None) + timedelta(hours=1)
+    db_session.commit()
+    assert sms_service.ensure_subscription(db_session)["status"] == "renewed"
+    assert log[-1] == ("renew", first["subscription_id"])
+
+    # A pre-RC-BE-1 subscription (message-store only) is deleted and re-created.
+    row.event_filters = [ringcentral_client.MESSAGE_STORE_FILTER]
+    db_session.commit()
+    health = client.get("/api/v1/sms/gateway").json()["subscription"]
+    assert health["status"] == "outdated" and health["verification_token"] is True
+    assert sms_service.ensure_subscription(db_session)["status"] == "created"
+    assert log[-2] == ("delete", first["subscription_id"]) and log[-1][0] == "create"
+
+    # A delivery stamps last_event_at; health is active.
+    token = ringcentral_client.webhook_verification_token()
+    url = "http://testserver/api/v1/sms/webhooks/ringcentral/s3cret"
+    client.post(url, json=_inbound_event("rc-h1", body="hi"), headers={"Verification-Token": token})
+    health = client.get("/api/v1/sms/gateway").json()["subscription"]
+    assert health["status"] == "active" and health["last_event_at"].endswith("Z")
+
+    # Admin endpoints.
+    assert client.post("/api/v1/sms/subscription/ensure").json()["status"] == "current"
+    out = client.post("/api/v1/sms/maintenance/run").json()
+    assert out["subscription"]["status"] == "current" and out["status_sweep"]["status"] == "ok"
+
+
+def test_ensure_subscription_recreates_after_jwt_switch(db_session, seed, monkeypatch, ringcentral_live):
+    """A different RingCentral user (new JWT) must get its own subscription —
+    the old one watches the previous user's message store."""
+    monkeypatch.setattr(settings, "PUBLIC_API_BASE_URL", "https://api.example.test")
+    created: list[str] = []
+    monkeypatch.setattr(ringcentral_client, "create_subscription", lambda **kw: (
+        created.append("c") or {"id": f"sub-{len(created)}", "expirationTime": "2099-01-01T00:00:00Z"}))
+    monkeypatch.setattr(ringcentral_client, "delete_subscription", lambda sid: None)
+    assert sms_service.ensure_subscription(db_session)["status"] == "created"
+    assert sms_service.ensure_subscription(db_session)["status"] == "current"
+    monkeypatch.setattr(settings, "RC_USER_JWT", "jwt-of-another-user")
+    assert sms_service.subscription_health(db_session)["status"] == "outdated"
+    assert sms_service.ensure_subscription(db_session)["status"] == "created" and len(created) == 2
+
+
+def test_ensure_subscription_records_error(db_session, seed, monkeypatch, ringcentral_live):
+    from app.db.models import RingCentralSubscription
+
+    monkeypatch.setattr(settings, "PUBLIC_API_BASE_URL", "https://api.example.test")
+    monkeypatch.setattr(ringcentral_client, "create_subscription", lambda **kw: {
+        "id": "sub-x", "expirationTime": "2099-01-01T00:00:00Z"})
+    sms_service.ensure_subscription(db_session)
+
+    def boom(sid):
+        raise RingCentralError("WebHook is not reachable", error_code="SUB-521", status_code=400)
+
+    monkeypatch.setattr(ringcentral_client, "renew_subscription", boom)
+    row = db_session.query(RingCentralSubscription).one()
+    row.expires_at = datetime.now(UTC).replace(tzinfo=None) + timedelta(minutes=5)
+    db_session.commit()
+    out = sms_service.ensure_subscription(db_session)
+    assert out["status"] == "error" and out["error_code"] == "SUB-521"
+    assert sms_service.subscription_health(db_session)["status"] == "error"
+
+
+# ── RC-BE-4: token sharing, 401 refresh, 429 penalty ─────────────────────────
+class _Resp:
+    def __init__(self, status_code, data=None, headers=None):
+        self.status_code = status_code
+        self._data = data or {}
+        self.headers = headers or {}
+        self.content = b"{}" if data is not None else b""
+        self.text = ""
+        self.reason_phrase = ""
+
+    def json(self):
+        return self._data
+
+
+@pytest.fixture
+def rc_http(monkeypatch):
+    monkeypatch.setattr(settings, "RC_APP_CLIENT_ID", "cid")
+    monkeypatch.setattr(settings, "RC_APP_CLIENT_SECRET", "csecret")
+    monkeypatch.setattr(settings, "RC_USER_JWT", "jwt-1")
+    monkeypatch.setattr(ringcentral_client, "_cached_token", None)
+    monkeypatch.setattr(ringcentral_client, "_cached_expiry", 0.0)
+    monkeypatch.setattr(ringcentral_client, "_penalty_until", {})
+    calls: list[tuple] = []
+    script: list = []
+
+    def fake_http(method, url, **kw):
+        calls.append((method, url.split("platform.ringcentral.com")[-1],
+                      (kw.get("headers") or {}).get("Authorization")))
+        return script.pop(0)
+
+    monkeypatch.setattr(ringcentral_client, "_http", fake_http)
+    return calls, script
+
+
+def _token(n):
+    return _Resp(200, {"access_token": f"tok-{n}", "expires_in": 3600})
+
+
+def test_token_reused_and_refreshed_once_on_401(rc_http):
+    calls, script = rc_http
+    script += [_token(1), _Resp(200, {"id": 1, "messageStatus": "Queued"}),
+               _Resp(200, {"id": 2, "messageStatus": "Queued"})]
+    ringcentral_client.send_message(to="+12107936174", body="a", from_phone="+14125550100")
+    ringcentral_client.send_message(to="+12107936174", body="b", from_phone="+14125550100")
+    assert [c[1] for c in calls] == ["/restapi/oauth/token", "/restapi/v1.0/account/~/extension/~/sms",
+                                     "/restapi/v1.0/account/~/extension/~/sms"]
+    # Token invalidated server-side (session limit): one re-exchange, one retry.
+    calls.clear()
+    script += [_Resp(401, {"errorCode": "TokenInvalid", "message": "Invalid token"}), _token(2),
+               _Resp(200, {"id": 3, "messageStatus": "Sent"})]
+    out = ringcentral_client.send_message(to="+12107936174", body="c", from_phone="+14125550100")
+    assert out["id"] == 3 and out["status"] == "Sent"
+    assert [c[2] for c in calls] == ["Bearer tok-1", None, "Bearer tok-2"]
+
+
+def test_429_opens_a_penalty_window_without_more_requests(rc_http):
+    calls, script = rc_http
+    script += [_token(1), _Resp(429, {"errorCode": "CMN-301", "message": "Request rate exceeded"},
+                                headers={"Retry-After": "45", "X-Rate-Limit-Group": "Medium"})]
+    with pytest.raises(RingCentralError) as exc:
+        ringcentral_client.send_message(to="+12107936174", body="a", from_phone="+14125550100")
+    assert exc.value.status_code == 429 and exc.value.retry_after == 45
+    n = len(calls)
+    # Inside the window: refused locally, nothing sent (RingCentral would
+    # restart the penalty clock on any request).
+    with pytest.raises(RingCentralError) as exc:
+        ringcentral_client.send_message(to="+12107936174", body="b", from_phone="+14125550100")
+    assert exc.value.error_code == "rate_limited" and len(calls) == n
+    # Other usage groups are unaffected.
+    script += [_Resp(200, {"id": 5, "messageStatus": "Delivered"})]
+    assert ringcentral_client.get_message(5)["messageStatus"] == "Delivered"
+
+
+def test_subscription_payload_carries_both_filters_and_token(rc_http, monkeypatch):
+    calls, script = rc_http
+    sent: dict = {}
+
+    def capture(method, url, **kw):
+        sent.update(kw.get("json") or {})
+        calls.append((method, url))
+        return script.pop(0)
+
+    script += [_token(1), _Resp(200, {"id": "sub-9", "expirationTime": "2099-01-01T00:00:00Z"})]
+    monkeypatch.setattr(ringcentral_client, "_http", capture)
+    ringcentral_client.create_subscription(webhook_url="https://x.test/hook", verification_token="vt")
+    assert sent["eventFilters"] == list(ringcentral_client.SMS_EVENT_FILTERS)
+    assert sent["deliveryMode"] == {"transportType": "WebHook", "address": "https://x.test/hook",
+                                    "verificationToken": "vt"}
+    # Renew uses the body-less /renew endpoint; a vanished subscription → None.
+    script += [_Resp(404, {"errorCode": "SUB-504", "message": "Not found"})]
+    assert ringcentral_client.renew_subscription("sub-9") is None
+    assert calls[-1] == ("POST", "https://platform.ringcentral.com/restapi/v1.0/subscription/sub-9/renew")
 
 
 # ── SMS-6: inbox ─────────────────────────────────────────────────────────────
@@ -520,3 +832,182 @@ def test_email_send_log_only_and_webhook(client, db_session, seed, monkeypatch):
     assert got["send_status"] == "open" and got["delivered_at"] and got["opened_at"]
     monkeypatch.setattr(settings, "SENDGRID_WEBHOOK_VALIDATE", True)
     assert client.post("/api/v1/email/webhooks/sendgrid", json=[]).status_code == 403
+
+
+# ── SMS-AUTO-1…7: automatic reply actions ────────────────────────────────────
+def _future_appt(db_session, seed, appt_id="APPT-F1", days=3, hour=10):
+    day = datetime.now(UTC).date() + timedelta(days=days)
+    appt = Appointment(
+        id=appt_id, patient_id=seed["patient"].id, provider_id="PRV-S1",
+        office_id=seed["office"].id, date=day, start_time=time(hour, 0),
+        end_time=time(hour, 30), duration=30, status="scheduled",
+    )
+    db_session.add(appt)
+    db_session.commit()
+    return appt
+
+
+@pytest.fixture
+def published(monkeypatch):
+    from app.services import messaging_events
+
+    events: list[dict] = []
+    monkeypatch.setattr(messaging_events, "publish_tenant", lambda tid, env: events.append(env))
+    return events
+
+
+def test_classify_reply_keywords_match_frontend():
+    c = sms_service.classify_reply
+    assert c("OK", answers_appointment=True) == ("confirm", False)
+    assert c("okay see you", answers_appointment=True)[0] == "confirm"
+    assert c("D", answers_appointment=True)[0] == "cancel"
+    assert c("Declined.", answers_appointment=True)[0] == "cancel"
+    assert c("R", answers_appointment=True)[0] == "reschedule"
+    # A bare CANCEL is a carrier opt-out whatever it answers; flagged when it
+    # answered an appointment text, since the patient may have meant that.
+    assert c("CANCEL", answers_appointment=True) == ("stop", True)
+    assert c("cancel", answers_appointment=False) == ("stop", False)
+    # Opt-out is whole-body; "Stop by ..." is not one.
+    assert c("Stop by Tuesday?", answers_appointment=True) == ("other", True)
+    # Without an appointment YES/NO mean nothing actionable.
+    assert c("yes", answers_appointment=False) == ("other", True)
+
+
+def test_no_reply_auto_cancels_upcoming_appointment(client, db_session, seed, published):
+    _future_appt(db_session, seed)
+    r = client.post("/api/v1/sms/send", json=_send_payload(
+        seed, appointment_id="APPT-F1", message_type="appointment_reminder", client_id="no1"))
+    out_id = r.json()["id"]
+    client.post(WEBHOOK_URL, json=_inbound_event("rc-no1", body="No"))
+    appt = db_session.get(Appointment, "APPT-F1")
+    db_session.refresh(appt)
+    assert appt.status == "Cancelled" and appt.is_cancelled is True
+    assert appt.cancellation_reason == "Patient declined via SMS" and appt.add_to_call_list is True
+    row = db_session.get(SmsMessage, out_id)
+    db_session.refresh(row)
+    assert row.reply_intent == "cancel" and row.action_taken == "appointment_cancelled"
+    assert row.action_taken_at is not None and row.action_taken_by is None
+    assert row.action_appointment_id == "APPT-F1" and row.needs_attention is False
+    # SMS-AUTO-7: the scheduler hears about it.
+    action = [e for e in published if e["type"] == "sms.action"]
+    assert action and action[-1]["action_taken"] == "appointment_cancelled"
+    assert action[-1]["appointment_id"] == "APPT-F1" and action[-1]["source"] == "webhook"
+    inbound = [e for e in published if e["type"] == "sms.inbound"][-1]
+    assert inbound["action_taken"] == "appointment_cancelled"
+    # Read model carries it (and the Literal enum).
+    item = client.get(f"/api/v1/sms-messages/{out_id}").json()
+    assert item["action_taken"] == "appointment_cancelled" and item["reply_intent"] == "cancel"
+    lst = client.get("/api/v1/sms-messages?action_taken=appointment_cancelled").json()
+    assert lst["meta"]["total"] == 1
+
+
+def test_auto_cancel_setting_tenant_off_office_override(client, db_session, seed):
+    seed["comm"].sms_auto_cancel_on_no = False
+    db_session.commit()
+    _future_appt(db_session, seed)
+    gw = client.get("/api/v1/sms/gateway").json()
+    assert gw["auto_cancel_on_no"] is False and gw["auto_cancel_on_no_offices"] == {}
+    r = client.post("/api/v1/sms/send", json=_send_payload(
+        seed, appointment_id="APPT-F1", message_type="appointment_reminder", client_id="off1"))
+    out_id = r.json()["id"]
+    client.post(WEBHOOK_URL, json=_inbound_event("rc-off1", body="no"))
+    appt = db_session.get(Appointment, "APPT-F1")
+    db_session.refresh(appt)
+    assert appt.is_cancelled is not True
+    row = db_session.get(SmsMessage, out_id)
+    db_session.refresh(row)
+    assert row.action_taken is None and row.needs_attention is True and row.action_error is None
+
+    # The office turns it back on -> the next NO cancels.
+    office = db_session.get(Office, seed["office"].id)
+    office.sms_auto_cancel_on_no = True
+    db_session.commit()
+    gw = client.get("/api/v1/sms/gateway").json()
+    assert gw["auto_cancel_on_no_offices"] == {str(office.id): True}
+    client.post("/api/v1/sms/send", json=_send_payload(
+        seed, appointment_id="APPT-F1", message_type="appointment_reminder", client_id="off2"))
+    client.post(WEBHOOK_URL, json=_inbound_event("rc-off2", body="N"))
+    db_session.refresh(appt)
+    assert appt.is_cancelled is True
+
+
+def test_reply_without_appointment_falls_back_to_single_upcoming(client, db_session, seed):
+    _future_appt(db_session, seed)
+    r = client.post("/api/v1/sms/send", json=_send_payload(seed, appointment_id=None, client_id="fb1"))
+    out_id = r.json()["id"]
+    client.post(WEBHOOK_URL, json=_inbound_event("rc-fb1", body="Yes"))
+    row = db_session.get(SmsMessage, out_id)
+    db_session.refresh(row)
+    assert row.reply_intent == "confirm" and row.action_taken == "appointment_confirmed"
+    assert row.action_appointment_id == "APPT-F1" and row.appointment_id is None
+    appt = db_session.get(Appointment, "APPT-F1")
+    db_session.refresh(appt)
+    assert appt.status == "Confirmed" and appt.confirmed_on is not None
+
+    # Two upcoming appointments -> never a guess.
+    _future_appt(db_session, seed, appt_id="APPT-F2", days=5)
+    r = client.post("/api/v1/sms/send", json=_send_payload(seed, appointment_id=None, client_id="fb2"))
+    out2 = r.json()["id"]
+    client.post(WEBHOOK_URL, json=_inbound_event("rc-fb2", body="no"))
+    row2 = db_session.get(SmsMessage, out2)
+    db_session.refresh(row2)
+    assert row2.reply_intent == "other" and row2.needs_attention is True and row2.action_taken is None
+    for aid in ("APPT-F1", "APPT-F2"):
+        a = db_session.get(Appointment, aid)
+        db_session.refresh(a)
+        assert a.is_cancelled is not True
+
+
+def test_staff_record_action_via_patch(client, db_session, seed, published):
+    client.post("/api/v1/sms/send", json=_send_payload(seed, message_type="appointment_reminder", client_id="st1"))
+    client.post(WEBHOOK_URL, json=_inbound_event("rc-st1", body="can I come later?"))
+    row = db_session.query(SmsMessage).filter(SmsMessage.client_id == "st1").one()
+    assert row.needs_attention is True and row.action_taken is None
+    r = client.patch(f"/api/v1/sms-messages/{row.id}", json={
+        "action_taken": "added_to_call_list", "action_appointment_id": "APPT-S1",
+        "reply_intent": "decline",
+    })
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["action_taken"] == "added_to_call_list" and body["reply_intent"] == "cancel"
+    assert body["action_taken_by"] is not None and body["action_taken_at"] is not None
+    assert body["needs_attention"] is False and body["action_taken_by_name"]
+    assert any(e["type"] == "sms.action" and e["source"] == "staff" for e in published)
+    assert client.get("/api/v1/sms-messages?has_action=true").json()["meta"]["total"] == 1
+    bad = client.patch(f"/api/v1/sms-messages/{row.id}", json={"action_taken": "deleted_patient"})
+    assert bad.status_code == 422
+
+
+def test_reply_vocabulary_published_and_pinned(client):
+    from app.schemas.sms import ActionTaken, ReplyIntent
+
+    assert tuple(ReplyIntent.__args__) == sms_service.REPLY_INTENTS
+    assert tuple(ActionTaken.__args__) == sms_service.ACTIONS_TAKEN
+    gw = client.get("/api/v1/sms/gateway").json()
+    assert "ok" in gw["reply_keywords"]["confirm"] and "d" in gw["reply_keywords"]["cancel"]
+    assert "cancel" in gw["reply_keywords"]["stop"] and "cancel" not in gw["reply_keywords"]["cancel"]
+    assert gw["reply_keyword_match"]["stop"] == "whole_body"
+    assert gw["reply_fallback_days"] == settings.SMS_REPLY_FALLBACK_DAYS
+    md = client.get("/api/v1/sms/metadata").json()
+    assert md["actions_taken"] == list(sms_service.ACTIONS_TAKEN)
+    assert md["reply_intent_aliases"]["opt_out"] == "stop"
+    spec = client.get("/api/v1/openapi.json").json()["components"]["schemas"]
+    assert "enum" in str(spec["SmsMessageRead"]["properties"]["reply_intent"])
+    assert "enum" in str(spec["SmsMessageUpdate"]["properties"]["action_taken"])
+
+
+def test_appointment_status_casing_normalised(client, db_session, seed):
+    from app.services.appointment_status import canonical_status
+
+    assert canonical_status("confirmed") == "Confirmed"
+    assert canonical_status("checked_out") == "Checked Out"
+    assert canonical_status("IN-OPERATORY") == "In Operatory"
+    assert canonical_status("canceled") == "Cancelled"
+    assert canonical_status("  Pending Review ") == "Pending Review"  # unknown: as written
+    r = client.patch("/api/v1/appointments/APPT-S1/status", json={"status": "confirmed"})
+    assert r.status_code == 200, r.text
+    appt = db_session.get(Appointment, "APPT-S1")
+    db_session.refresh(appt)
+    assert appt.status == "Confirmed" and appt.confirmed_on is not None
+    hits = client.get("/api/v1/appointments?status=CONFIRMED").json()
+    assert hits["meta"]["total"] == 1

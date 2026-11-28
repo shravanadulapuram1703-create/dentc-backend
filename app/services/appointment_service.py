@@ -21,12 +21,14 @@ from __future__ import annotations
 
 from typing import Any
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import ValidationError
 from app.crud.base import CRUDBase
 from app.db.models import Appointment, AppointmentProcedure, Office, Operatory
 from app.services import lab_tracking_service, office_calendar_service, treatment_service
+from app.services.appointment_status import canonical_status
 from app.services.office_scope_service import assert_office_active
 
 
@@ -222,16 +224,32 @@ class AppointmentCRUD(CRUDBase[Appointment]):
     UTC "today" (the ``/appointments/lab-cases`` view is office-timezone aware).
     """
 
-    custom_filter_fields = ("lab_status",)
+    # ``status`` is resolved here (SMS-AUTO-6) so ``?status=confirmed`` and
+    # ``?status=Confirmed`` match the same rows, whatever casing is stored.
+    custom_filter_fields = ("lab_status", "status")
 
     def _extra_list_clauses(self, filters: dict) -> list:
+        clauses: list = []
+        appt_status = filters.get("status")
+        if appt_status:
+            clauses.append(
+                func.lower(Appointment.status) == (canonical_status(appt_status) or "").lower()
+            )
         status = filters.get("lab_status")
-        if not status:
-            return []
-        return [lab_tracking_service.lab_status_clause(status, lab_tracking_service.utc_today())]
+        if status:
+            clauses.append(
+                lab_tracking_service.lab_status_clause(status, lab_tracking_service.utc_today())
+            )
+        return clauses
+
+    @staticmethod
+    def _canonical_status(payload: dict) -> dict:
+        if payload.get("status") is not None:
+            payload["status"] = canonical_status(payload["status"])
+        return payload
 
     def create(self, db: Session, data: dict, *, tenant_id=None, created_by=None):  # noqa: ANN001, ANN201
-        payload = dict(data)
+        payload = self._canonical_status(dict(data))
         allow = bool(payload.pop("allow_outside_office_hours", False))
         payload = apply_operatory_rules(db, payload, None, tenant_id=tenant_id)
         payload = lab_tracking_service.apply_lab_rules(db, payload, None, tenant_id=tenant_id)
@@ -249,7 +267,7 @@ class AppointmentCRUD(CRUDBase[Appointment]):
         current = self.get(db, obj_id, tenant_id=tenant_id)
         was_live = treatment_service.appointment_is_live(current)
         old_date = current.date
-        data = dict(data)
+        data = self._canonical_status(dict(data))
         allow = bool(data.pop("allow_outside_office_hours", False))
         data = apply_operatory_rules(db, data, current, tenant_id=tenant_id)
         data = lab_tracking_service.apply_lab_rules(db, data, current, tenant_id=tenant_id)

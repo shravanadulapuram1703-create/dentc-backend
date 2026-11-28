@@ -187,6 +187,23 @@ def cache_set(key: str, value: str, ttl_seconds: int) -> None:
         _reset_client()
 
 
+def cache_set_if_absent(key: str, value: str, ttl_seconds: int) -> bool | None:
+    """``SET key value NX EX ttl`` — a best-effort cross-worker lock.
+
+    Returns True when this caller set the key, False when it already existed,
+    and ``None`` when Redis is unavailable (callers then proceed unlocked —
+    a single worker needs no lock)."""
+    client = _get_client()
+    if client is None:
+        return None
+    try:
+        return bool(client.set(key, value, nx=True, ex=ttl_seconds))
+    except RedisError as exc:
+        logger.warning("Redis write failed (cache_set_if_absent): %s", exc)
+        _reset_client()
+        return None
+
+
 def cache_delete(*keys: str) -> None:
     client = _get_client()
     if client is None or not keys:

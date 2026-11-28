@@ -39,7 +39,9 @@ def test_catalog_is_200_when_engine_enabled(client, engine_flag):
     settings.REPORTS_ENGINE_ENABLED = True
     r = client.get("/api/v1/reports/catalog")
     assert r.status_code == 200, r.text
-    assert r.json() == {"reports": []}
+    body = r.json()
+    assert set(body) == {"categories", "reports"}
+    assert "daily.production_report" in [e["report_key"] for e in body["reports"]]
 
 
 def test_openapi_has_engine_paths_and_no_internal_paths():

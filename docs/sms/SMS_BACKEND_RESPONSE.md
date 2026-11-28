@@ -16,6 +16,62 @@ before deploying with `TWILIO_*` unset, because the gateway then runs in **log-o
 would label the screen Live while nothing reaches a carrier. `GET /sms/gateway` says which mode
 the server is actually in; please switch the probe to it.
 
+
+---
+
+## 2026-11-28 — Automatic reply actions (SMS-AUTO-1…7)
+
+**Alembic:** `90d37c66c456` (revises `a1c7e9d3b5f2`) — **not applied to any database yet.**
+**Code:** `app/services/sms_service.py` (`classify_reply`, `_fallback_appointment`, `_apply_reply_action`,
+`auto_cancel_on_no`, `SmsMessageCRUD._stamp_action`) · `app/services/appointment_status.py` (new) ·
+`app/services/scheduler_service.py` (`apply_status`) · `app/services/sms_events.py` (`sms.action`) ·
+`app/schemas/sms.py`. **Tests:** 7 new + 1 updated in `tests/test_sms_module.py` (44 in the module, all green).
+
+Once deployed, your `useAutoReplyActions` stopgap should find nothing pending for replies that arrive
+after the deploy. Those replies come back with `action_taken` already set. Older replies are
+backfilled where the webhook had already acted (see the migration notes below).
+
+| Gap | Status | What changed |
+|---|---|---|
+| SMS-AUTO-1 NO cancels | **Done** | A NO answering an appointment cancels it in the same transaction as the reply: `status="Cancelled"`, `is_cancelled`, `cancellation_reason="Patient declined via SMS"`, `add_to_call_list=true`. Only when the appointment is still **upcoming** (start in the future in the office's timezone) and **live** (not cancelled, missed, checked out or archived). It runs through the same `scheduler_service.apply_status` as the Cancel button, so any treatment-plan items it booked are released too. Setting: `account_communications.sms_auto_cancel_on_no` (default **on**, editable via `PUT /tenants/{id}/communications`), with `offices.sms_auto_cancel_on_no` as a per-office override (NULL = inherit). Both are on `GET /sms/gateway` (`auto_cancel_on_no`, `auto_cancel_on_no_offices`). |
+| SMS-AUTO-2 audit fields | **Done** | `sms_messages.action_taken` / `action_taken_at` / `action_taken_by` / `action_error` / `action_appointment_id` (+ `action_taken_by_name` on the read). |
+| SMS-AUTO-3 no `appointment_id` | **Done** | If the text has no appointment (or no outbound row matched), the patient's **single** live appointment starting within `SMS_REPLY_FALLBACK_DAYS` (7) is used. With zero or several candidates the reply is `other` + `needs_attention`, never a guess. |
+| SMS-AUTO-4 enum | **Done** | `reply_intent` is `Literal["confirm","reschedule","cancel","stop","start","help","other"]` and `action_taken` is a Literal of the six actions, on Create/Update/Read (Orval will generate the enums). Values are **unchanged**. Writes also accept `decline`→`cancel`, `opt_out`→`stop` and `opt_in`→`start`, so your `normalizeIntent` can stay as it is. |
+| SMS-AUTO-5 keyword lists | **Done: server adopted your list** | Confirm adds `ok`/`okay`; decline is `no n d decline declined`. These are served as `reply_keywords` + `reply_keyword_match` on `GET /sms/gateway` and `/sms/metadata`. **One remaining difference:** STOP/START/HELP match the **whole body** on the server (the carrier's rule: "Stop by Tuesday?" is not an opt-out), while `classifyReply` matches the first word. Please follow `reply_keyword_match`. |
+| SMS-AUTO-6 casing | **Done** | Every write path stores the canonical Title Case status (`Confirmed`, `Cancelled`, `Checked Out`, … the `statusMeta.ts` vocabulary): `PATCH /appointments/{id}/status`, generic create/PATCH and the webhook. A custom status nobody recognises is stored as written. `?status=` on `/appointments` and the scheduler feed is now case-blind. The migration normalises stored rows. |
+| SMS-AUTO-7 push | **Done** | New `sms.action` event on the messaging WebSocket tenant topic: `{sms_message_id, patient_id, office_id, appointment_id, action_taken, reply_intent, source: "webhook"\|"staff"}`. It fires whenever an action is recorded, by the webhook or by a PATCH. `sms.inbound` also carries `action_taken` / `action_appointment_id` now. Practice-wide "patient declined" list: `GET /sms-messages?action_taken=appointment_cancelled&office_id=…` (also `?has_action=`, `?action_appointment_id=`, and the range `action_taken_at_from/_to`). |
+
+### Contract details you need
+
+- **`action_taken` NULL vs `none`.** NULL means nothing was done automatically, so keep showing the manual
+  buttons. The webhook only writes a value when an action actually happened. If it skipped one (the
+  appointment has passed, is already cancelled or already confirmed, or no patient matched), it leaves
+  `action_taken` NULL, explains in `action_error` and keeps `needs_attention=true`. **`none`** is reserved
+  for a human saying "reviewed, no action". A practice that turned auto-cancel off gets NULL with no
+  `action_error`.
+- **Recording a staff action:** `PATCH /sms-messages/{id} {action_taken, action_appointment_id?, action_taken_at?}`.
+  The server stamps `action_taken_by` (you cannot write it) and `action_taken_at` (unless you send one),
+  clears `action_error`, and sets `needs_attention=false` unless you send it yourself. An unknown value is
+  a **422**. The PATCH records the outcome only: it does **not** cancel or confirm anything, so keep
+  making the appointment PATCH first.
+- **`action_appointment_id`** is the appointment that was acted on. When the SMS-AUTO-3 fallback is used,
+  the outbound row's own `appointment_id` stays NULL (it means "what the text was about"), so read
+  `action_appointment_id ?? appointment_id`.
+- **A bare `CANCEL`** is recorded as `stop` (the carrier blocks the number either way, so
+  `no_auto_sms` has to match). It never cancels an appointment. When it answered an appointment text,
+  it is flagged `needs_attention` because the patient may have meant the appointment.
+- **R / RESCHEDULE** → `added_to_call_list`, and `needs_attention` stays **true** (someone still has to call).
+- **YES** to an already-confirmed appointment → `action_taken` NULL, `action_error="Appointment was already confirmed"`,
+  `needs_attention=false`.
+
+### Migration `90d37c66c456`
+
+Adds the columns above. It also normalises `appointments.status` casing (dev DB today: `scheduled` 86 /
+`Scheduled` 23, which become one value; this cannot be undone on downgrade, and the original casing carried no meaning). It
+backfills `action_taken` only where the webhook had already acted deterministically: stop/start on a
+matched patient, reschedule with an appointment, and confirm where the appointment has `confirmed_on`.
+`cancel` is never backfilled, because the old webhook never cancelled.
+
 ---
 
 ## Status by gap

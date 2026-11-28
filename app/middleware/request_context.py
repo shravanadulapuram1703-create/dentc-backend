@@ -18,6 +18,7 @@ from starlette.responses import Response
 from app.core.logging import (
     client_ip_ctx,
     get_logger,
+    redact_path,
     request_base_url_ctx,
     request_id_ctx,
     tenant_id_ctx,
@@ -63,5 +64,6 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
         response.headers["X-Process-Time"] = f"{elapsed:.3f}"
 
         log = logger.warning if elapsed > SLOW_REQUEST_SECONDS else logger.info
-        log("%s %s -> %s (%.3fs)", request.method, request.url.path, response.status_code, elapsed)
+        log("%s %s -> %s (%.3fs)", request.method, redact_path(request.url.path),
+            response.status_code, elapsed)
         return response

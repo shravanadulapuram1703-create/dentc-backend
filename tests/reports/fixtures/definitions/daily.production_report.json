@@ -1,0 +1,399 @@
+{
+  "report_key": "daily.production_report",
+  "definition_version": 1,
+  "category": "daily",
+  "subcategory": null,
+  "kind": "standard",
+  "status": "active",
+  "phase": "P1",
+  "interim": true,
+  "title": "Production Report",
+  "title_templates": [
+    {
+      "when": [
+        "eq",
+        "production_by",
+        "code"
+      ],
+      "title": "Production by Codes"
+    }
+  ],
+  "legacy_names": [
+    "Production Report",
+    "Production by Provider Detail",
+    "Production by Provider Summary",
+    "Production by Codes",
+    "Production by Codes - Provider",
+    "Production by Category"
+  ],
+  "legacy": {
+    "folder": "daily_reports",
+    "report_id": "daily_reports.r03"
+  },
+  "legacy_unmapped": [],
+  "legacy_actions": [
+    {
+      "legacy_action": "CLEAR CRITERIA",
+      "maps_to": "frontend"
+    },
+    {
+      "legacy_action": "PRINT / PREVIEW",
+      "maps_to": "print"
+    },
+    {
+      "legacy_action": "ADD TO MY FAVORITES",
+      "maps_to": "saved_view"
+    }
+  ],
+  "description": "Completed procedures posted in the period (adjustments block arrives in P1).",
+  "keywords": [
+    "production",
+    "charges",
+    "codes",
+    "provider"
+  ],
+  "icon_key": "bar_chart",
+  "right_code": "reports_daily_reports_screen_view_only",
+  "action_right_codes": {},
+  "cost_class": "interactive",
+  "side_effects": "none",
+  "paging_mode": "snapshot",
+  "datasets": [
+    "rpt_charges"
+  ],
+  "freshness": "live",
+  "scope": {
+    "office_mode": "required",
+    "office_attribution": "service_office",
+    "provider_attribution": "treating",
+    "provider_restriction": "none"
+  },
+  "date_basis": "transaction_date",
+  "week_start": "iso",
+  "schedulable": true,
+  "limits": {
+    "max_rows_inline": 5000,
+    "max_rows": 200000,
+    "max_rows_export": 200000,
+    "max_date_span_days": 366
+  },
+  "parameters": [
+    {
+      "key": "office_scope",
+      "type": "office_scope",
+      "value_keys": [
+        "office_ids",
+        "office_group_id",
+        "office_group_ids",
+        "all_offices"
+      ],
+      "label": "Office / Office Group",
+      "section": "OFFICE/GROUP",
+      "order": 30,
+      "role": "query",
+      "required": true,
+      "default": {
+        "token": "working_office"
+      },
+      "legacy_control_ids": [
+        "daily_reports.r03.s03.c01",
+        "daily_reports.r03.s03.c02"
+      ],
+      "legacy_option_map": {
+        "Office": "office_ids",
+        "Office Group": "office_group_id"
+      }
+    },
+    {
+      "key": "date_range",
+      "type": "date_range",
+      "value_keys": [
+        "date_from",
+        "date_to",
+        "date_preset"
+      ],
+      "label": "Date range",
+      "section": "DATE RANGE",
+      "order": 40,
+      "role": "query",
+      "required": true,
+      "default": {
+        "date_preset": "today"
+      },
+      "validation": {
+        "max_span_days": 366
+      },
+      "legacy_control_ids": [
+        "daily_reports.r03.s04.c01",
+        "daily_reports.r03.s04.c02"
+      ]
+    },
+    {
+      "key": "production_by",
+      "type": "enum",
+      "value_keys": [
+        "production_by"
+      ],
+      "label": "Production by",
+      "section": "PRODUCTION BY",
+      "order": 50,
+      "role": "query",
+      "required": true,
+      "default": "code",
+      "options": [
+        {
+          "value": "code",
+          "label": "Code",
+          "legacy_label": "Code"
+        }
+      ],
+      "legacy_control_ids": [
+        "daily_reports.r03.s05.c01"
+      ],
+      "legacy_note": "Skeleton: only Code; Provider, Category and Carrier arrive with the P1 definition"
+    }
+  ],
+  "report_formats": [
+    {
+      "value": "summary",
+      "label": "Summary",
+      "legacy_label": "Summary",
+      "blocks": [
+        {
+          "key": "main",
+          "shape": "table",
+          "placement": "main",
+          "columns": [
+            {
+              "key": "office_id",
+              "label": "Office",
+              "type": "id",
+              "hidden": true,
+              "data_class": "aggregate"
+            },
+            {
+              "key": "procedure_code",
+              "label": "Code",
+              "type": "text",
+              "data_class": "aggregate",
+              "visible_when": [
+                "eq",
+                "production_by",
+                "code"
+              ]
+            },
+            {
+              "key": "description",
+              "label": "Description",
+              "type": "text",
+              "width": 3,
+              "data_class": "aggregate",
+              "visible_when": [
+                "eq",
+                "production_by",
+                "code"
+              ]
+            },
+            {
+              "key": "perf_count",
+              "label": "#Perf",
+              "type": "integer",
+              "data_class": "aggregate",
+              "total": {
+                "fn": "sum"
+              }
+            },
+            {
+              "key": "charges",
+              "label": "Charges $",
+              "type": "money",
+              "format": {
+                "decimals": 2,
+                "symbol": false,
+                "negative": "minus"
+              },
+              "data_class": "financial_practice",
+              "total": {
+                "fn": "sum"
+              }
+            },
+            {
+              "key": "avg_charge",
+              "label": "Avg $",
+              "type": "money",
+              "format": {
+                "decimals": 2,
+                "symbol": false,
+                "negative": "minus"
+              },
+              "data_class": "financial_practice",
+              "total": {
+                "fn": "ratio",
+                "args": [
+                  "charges",
+                  "perf_count"
+                ]
+              }
+            },
+            {
+              "key": "total_duration",
+              "label": "Total Dur. (Units)",
+              "type": "integer",
+              "data_class": "aggregate",
+              "total": {
+                "fn": "sum"
+              }
+            },
+            {
+              "key": "avg_duration",
+              "label": "Avg. Dur. (Units)",
+              "type": "decimal",
+              "format": {
+                "decimals": 1
+              },
+              "data_class": "aggregate",
+              "total": {
+                "fn": "ratio",
+                "args": [
+                  "total_duration",
+                  "perf_count"
+                ]
+              }
+            },
+            {
+              "key": "eff_rate",
+              "label": "Eff. Rate $",
+              "type": "money",
+              "format": {
+                "decimals": 2,
+                "symbol": false,
+                "negative": "minus"
+              },
+              "data_class": "financial_practice",
+              "total": {
+                "fn": "ratio",
+                "args": [
+                  "charges",
+                  "total_duration"
+                ]
+              }
+            },
+            {
+              "key": "pct_of_group",
+              "label": "Per %",
+              "type": "percent",
+              "format": {
+                "decimals": 1
+              },
+              "data_class": "financial_practice",
+              "total": {
+                "fn": "share_of_parent",
+                "args": [
+                  "charges"
+                ]
+              }
+            }
+          ],
+          "grouping": {
+            "max_levels": 3,
+            "grand_total": {
+              "enabled": true,
+              "label": "Grand Total :"
+            },
+            "subtotal_position": "after",
+            "fixed_outer": [
+              {
+                "key_columns": [
+                  "office_id"
+                ],
+                "when": [
+                  "ctx",
+                  "multi_office"
+                ],
+                "header_template": "Office : {office_name}",
+                "subtotal": true,
+                "subtotal_label_template": "Total for, {office_name} [ {office_id} ] :",
+                "page_break_allowed": true,
+                "trailer_blocks": []
+              }
+            ],
+            "options": []
+          },
+          "default_sort": [
+            {
+              "column": "charges",
+              "dir": "desc"
+            }
+          ]
+        }
+      ],
+      "summary_cards": [
+        {
+          "key": "total_charges",
+          "label": "Total production",
+          "block": "main",
+          "column": "charges"
+        },
+        {
+          "key": "perf_count",
+          "label": "Procedures",
+          "block": "main",
+          "column": "perf_count"
+        }
+      ],
+      "charts": []
+    }
+  ],
+  "outputs": {
+    "screen": {
+      "default_page_size": 200
+    },
+    "pdf": {
+      "enabled": true,
+      "layout": "banded_table",
+      "orientation": "landscape",
+      "page_size": "letter",
+      "letterhead": true,
+      "criteria_echo": "footer",
+      "repeat_header": true,
+      "max_rows": 10000
+    },
+    "xlsx": {
+      "enabled": true,
+      "sheet_name": "Production",
+      "freeze_header": true,
+      "autofilter": true,
+      "outline_groups": true
+    },
+    "csv": {
+      "enabled": true,
+      "include_header_block": false
+    },
+    "export_shapes": [
+      "current_view",
+      "full",
+      "summary_only"
+    ]
+  },
+  "page_break_options": [],
+  "drill_targets": [],
+  "row_actions": [],
+  "bulk_actions": [],
+  "availability": [],
+  "definition_hash": "sha256:e8160dbd196e7fa5d500e6034a50981fa42ef80c068075305a726f3a24034e30",
+  "access": {
+    "can_run": true,
+    "can_print": true,
+    "can_export": true,
+    "export_formats": [
+      "pdf",
+      "xlsx",
+      "csv"
+    ],
+    "can_schedule": true,
+    "can_share": true,
+    "can_commit": false,
+    "hidden_data_classes": [],
+    "hidden_parameters": []
+  }
+}
