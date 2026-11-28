@@ -27,6 +27,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
+from sqlalchemy import true as sa_true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, CreatedAtMixin, IntPKMixin, TimestampMixin
@@ -205,6 +206,13 @@ class AccountCommunications(Base, IntPKMixin, TimestampMixin):
     sms_reminder_lead_hours: Mapped[list | None] = mapped_column(JSON)  # e.g. [48, 2]
     sms_reminder_template_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("sms_templates.id")
+    )
+    # ── SMS-AUTO-1: a NO reply to an appointment text cancels the (still
+    # upcoming) appointment and puts it on the call list. Off = review-first:
+    # the reply is only flagged needs_attention. offices.sms_auto_cancel_on_no
+    # overrides per office.
+    sms_auto_cancel_on_no: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=sa_true()
     )
 
 

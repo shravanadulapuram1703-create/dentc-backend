@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextvars
 import json
 import logging
+import re
 import sys
 
 # Per-request context, populated by middleware and read by the log filter.
@@ -76,6 +77,16 @@ def setup_logging(level: str = "INFO", json_logs: bool = False) -> None:
     # Quiet noisy third-party loggers.
     logging.getLogger("uvicorn.access").handlers.clear()
     logging.getLogger("sqlalchemy.engine").setLevel(logging.WARNING)
+
+
+#: Webhook routes that carry a shared secret in the URL path. The secret is
+#: the route's credential, so it must never reach a log line.
+_SECRET_PATH_RE = re.compile(r"(/webhooks/ringcentral/)[^/?#]+")
+
+
+def redact_path(path: str) -> str:
+    """``request.url.path`` with any path-embedded webhook secret masked."""
+    return _SECRET_PATH_RE.sub(lambda m: m.group(1) + "***", path or "")
 
 
 def get_logger(name: str) -> logging.Logger:

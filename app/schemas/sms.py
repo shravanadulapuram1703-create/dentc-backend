@@ -8,24 +8,87 @@ specialised with the SMS-6 denormalised names.
 from __future__ import annotations
 
 from datetime import date
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, BeforeValidator, Field
 
 from app.db.models import EmailMessage, SmsMessage, SmsTemplate
 from app.schemas.factory import build_schemas
+from app.schemas.messaging import UtcDateTime
 
 # ── sms_messages ─────────────────────────────────────────────────────────────
-SmsMessageCreate, SmsMessageUpdate, _SmsRead = build_schemas(
+# SMS-AUTO-4: the reply/action vocabularies are published as enums so Orval
+# generates them. Values are stable (they mirror sms_service.REPLY_INTENTS /
+# ACTIONS_TAKEN — a test pins the two together).
+ReplyIntent = Literal["confirm", "reschedule", "cancel", "stop", "start", "help", "other"]
+ActionTaken = Literal["appointment_confirmed", "appointment_cancelled", "added_to_call_list",
+                      "opted_out", "opted_in", "none"]
+_INTENT_ALIASES = {"decline": "cancel", "opt_out": "stop", "opt_in": "start"}
+_INTENTS = set(ReplyIntent.__args__)  # type: ignore[attr-defined]
+_ACTIONS = set(ActionTaken.__args__)  # type: ignore[attr-defined]
+
+
+def _fold_intent(value: Any) -> Any:  # noqa: ANN401
+    """Write side: accept the documented SMS-3 spellings (decline/opt_out/opt_in)."""
+    if isinstance(value, str):
+        v = value.strip().lower()
+        return _INTENT_ALIASES.get(v, v) or None
+    return value
+
+
+def _read_intent(value: Any) -> Any:  # noqa: ANN401
+    """Read side never 500s on a stored value outside the enum."""
+    v = _fold_intent(value)
+    return v if v is None or v in _INTENTS else "other"
+
+
+def _fold_action(value: Any) -> Any:  # noqa: ANN401
+    if isinstance(value, str):
+        return value.strip().lower() or None
+    return value
+
+
+def _read_action(value: Any) -> Any:  # noqa: ANN401
+    v = _fold_action(value)
+    return v if v is None or v in _ACTIONS else None
+
+
+_WriteIntent = Annotated[ReplyIntent | None, BeforeValidator(_fold_intent)]
+_WriteAction = Annotated[ActionTaken | None, BeforeValidator(_fold_action)]
+
+_SERVER_OWNED = ("twilio_sid", "reply_twilio_sid", "inbound_payload_hash",
+                 "status_payload_hash", "updated_at", "action_taken_by")
+_SmsCreate, _SmsUpdate, _SmsRead = build_schemas(
     SmsMessage, "SmsMessage",
-    create_exclude=("twilio_sid", "reply_twilio_sid", "inbound_payload_hash",
-                    "status_payload_hash", "updated_at"),
-    update_exclude=("twilio_sid", "reply_twilio_sid", "inbound_payload_hash",
-                    "status_payload_hash", "updated_at", "tenant_id", "created_by"),
+    create_exclude=_SERVER_OWNED,
+    update_exclude=(*_SERVER_OWNED, "tenant_id", "created_by"),
 )
+
+
+class SmsMessageCreate(_SmsCreate):  # type: ignore[valid-type, misc]
+    reply_intent: _WriteIntent = None
+    action_taken: _WriteAction = None
+
+
+class SmsMessageUpdate(_SmsUpdate):  # type: ignore[valid-type, misc]
+    """SMS-AUTO-2: staff (or the FE stopgap) record what was done with a reply
+    by PATCHing ``action_taken`` (+ optional ``action_taken_at`` /
+    ``action_appointment_id``); the server stamps ``action_taken_by`` and, unless
+    ``needs_attention`` is sent, takes the reply out of the attention queue."""
+
+    reply_intent: _WriteIntent = None
+    action_taken: _WriteAction = None
 
 
 class SmsMessageRead(_SmsRead):  # type: ignore[valid-type, misc]
     """SMS-6: denormalised so the inbox never fans out per row."""
+
+    reply_intent: Annotated[ReplyIntent | None, BeforeValidator(_read_intent)] = None
+    action_taken: Annotated[ActionTaken | None, BeforeValidator(_read_action)] = Field(
+        None, description=(
+            "SMS-AUTO-2: what was done with the reply. NULL = nothing yet (show the "
+            "manual actions); 'none' = reviewed, deliberately no action."))
+    action_taken_by_name: str | None = None
 
     patient_first_name: str | None = None
     patient_last_name: str | None = None
@@ -66,6 +129,23 @@ class SmsSendRequest(BaseModel):
         False, description="SMS-8: required to send a *manual* text to a patient with no_auto_sms")
 
 
+class SmsSubscriptionHealth(BaseModel):
+    """The RingCentral webhook subscription that delivers replies and
+    status changes (RC-BE-2)."""
+
+    status: str = Field(..., description=(
+        "not_configured | no_webhook_url | missing | outdated | expired | error | active"))
+    subscription_id: str | None = None
+    expires_at: UtcDateTime | None = None
+    last_renewed_at: UtcDateTime | None = None
+    last_event_at: UtcDateTime | None = Field(
+        None, description="Last authenticated webhook delivery")
+    event_filters: list[str] = Field(default_factory=list)
+    verification_token: bool = Field(
+        ..., description="A per-delivery verification token is registered")
+    last_error: str | None = None
+
+
 class SmsGatewayStatus(BaseModel):
     configured: bool
     mode: str = Field(..., description="live | log_only")
@@ -75,6 +155,44 @@ class SmsGatewayStatus(BaseModel):
     messaging_service_configured: bool
     quiet_hours: dict | None = None
     reminders_enabled: bool | None = None
+    provider: str = Field("ringcentral", description="SMS provider behind the gateway")
+    subscription: SmsSubscriptionHealth | None = None
+    reply_keywords: dict[str, list[str]] = Field(
+        default_factory=dict, description=(
+            "SMS-AUTO-5: intent -> keywords the webhook classifies on "
+            "(intents use the reply_intent vocabulary)"))
+    reply_keyword_match: dict[str, str] = Field(
+        default_factory=dict, description="intent -> first_word | whole_body")
+    reply_fallback_days: int | None = Field(
+        None, description=(
+            "SMS-AUTO-3: a reply to a text with no appointment acts on the patient's single "
+            "upcoming appointment within this many days"))
+    auto_cancel_on_no: bool | None = Field(
+        None, description="SMS-AUTO-1: a NO reply cancels the upcoming appointment (tenant default)")
+    auto_cancel_on_no_offices: dict[str, bool] = Field(
+        default_factory=dict, description="Per-office overrides of auto_cancel_on_no (office id -> value)")
+
+
+class SmsSubscriptionEnsureResult(BaseModel):
+    status: str = Field(..., description=(
+        "not_configured | no_webhook_url | current | renewed | created | in_progress | error"))
+    subscription_id: str | None = None
+    expires_at: str | None = None
+    message: str | None = None
+    error_code: str | None = None
+
+
+class SmsStatusSweepResult(BaseModel):
+    status: str = Field(..., description="ok | not_configured | rate_limited")
+    checked: int = 0
+    updated: int = 0
+    errors: int = 0
+    retry_after: int | None = None
+
+
+class SmsMaintenanceResult(BaseModel):
+    subscription: SmsSubscriptionEnsureResult
+    status_sweep: SmsStatusSweepResult
 
 
 class SmsSenderResolution(BaseModel):
@@ -151,6 +269,10 @@ class SmsMetadata(BaseModel):
     sendable_message_types: list[str]
     send_statuses: list[str]
     reply_intents: list[str]
+    reply_intent_aliases: dict[str, str]
+    actions_taken: list[str]
+    reply_keywords: dict[str, list[str]]
+    reply_keyword_match: dict[str, str]
     directions: list[str]
     merge_fields: list[str]
     max_body_length: int

@@ -2,9 +2,10 @@
 
 Two routers:
 
-* ``router`` (auth) — ``/sms/send`` (the gateway the Messages tab probes:
-  **POST-only**, so the FE's ``GET`` probe gets the 405 that means "live"),
-  ``/sms/gateway`` (configured / log-only), ``/sms/render`` (merge fields),
+* ``router`` (auth) — ``/sms/send`` (POST-only), ``/sms/gateway`` (live /
+  log-only + webhook subscription health — what the Messages tab reads),
+  ``/sms/maintenance/run`` + ``/sms/subscription/ensure`` (admin; keep the
+  RingCentral subscription alive, read back pending statuses), ``/sms/render`` (merge fields),
   ``/sms/inbox/summary`` + ``/sms/inbox/mark-read`` (practice-wide inbox),
   ``/sms/sender`` (what number an office sends from), ``/sms/reminders/run``
   (the SMS-9 job, admin) and ``/sms/metadata``.
@@ -13,9 +14,8 @@ Two routers:
   changes (RingCentral delivers both through the same Subscription feed —
   unlike Twilio's two separate webhook URLs, see sms_service.
   route_webhook_event). Guarded by a secret embedded in the URL path
-  (RC_WEBHOOK_SECRET) rather than a per-request signature — RingCentral's
-  docs don't describe an ongoing per-delivery signature the way Twilio's
-  X-Twilio-Signature works; see ringcentral_client.py for the reasoning.
+  (RC_WEBHOOK_SECRET) **and** the per-delivery ``Verification-Token`` header
+  RingCentral echoes from the subscription's deliveryMode (RC-BE-3).
   Also handles RingCentral's subscription-validation handshake (a
   "Validation-Token" header that must be echoed back). A request we cannot
   route is still acknowledged with 200 so RingCentral does not retry it
@@ -37,6 +37,7 @@ from app.schemas.common import ErrorResponse
 from app.schemas.sms import (
     SmsGatewayStatus,
     SmsInboxSummary,
+    SmsMaintenanceResult,
     SmsMarkReadRequest,
     SmsMarkReadResult,
     SmsMessageRead,
@@ -47,6 +48,7 @@ from app.schemas.sms import (
     SmsRenderResult,
     SmsSendRequest,
     SmsSenderResolution,
+    SmsSubscriptionEnsureResult,
 )
 from app.services import office_scope_service, sms_service
 
@@ -129,6 +131,22 @@ def run_sms_reminders(db: DbSession, tenant_id: TenantId, body: SmsReminderRunRe
     return sms_service.run_reminders(db, tenant_id=tenant_id, dry_run=bool(body and body.dry_run))
 
 
+@router.post("/maintenance/run", response_model=SmsMaintenanceResult, operation_id="run_sms_maintenance",
+             summary="Keep the RingCentral webhook subscription alive and read back pending statuses "
+                     "(cron entry point, RC-BE-1/2)",
+             dependencies=[Depends(require_roles("admin"))])
+def run_sms_maintenance(db: DbSession):
+    return sms_service.run_maintenance(db)
+
+
+@router.post("/subscription/ensure", response_model=SmsSubscriptionEnsureResult,
+             operation_id="ensure_sms_subscription",
+             summary="Create / renew the RingCentral webhook subscription now (force=true re-creates it)",
+             dependencies=[Depends(require_roles("admin"))])
+def ensure_sms_subscription(db: DbSession, force: bool = Query(False)):
+    return sms_service.ensure_subscription(db, force=force)
+
+
 @router.get("/metadata", response_model=SmsMetadata, operation_id="get_sms_metadata",
             summary="Message-type / status / intent vocabularies + merge fields")
 def get_sms_metadata():
@@ -141,20 +159,27 @@ def get_sms_metadata():
     summary="RingCentral SMS-2 Subscription notification (inbound messages + outbound status)",
 )
 async def ringcentral_webhook(secret: str, request: Request, db: DbSession):
-    # RingCentral's subscription-validation handshake: on create/renew (and,
-    # per their docs, potentially again later) it sends a request carrying
-    # this header and expects it echoed back, HTTP 200, within 3000ms — a
-    # different mechanism from (and not a substitute for) the secret check
-    # below, which is this route's actual per-delivery trust boundary.
-    validation_token = request.headers.get("Validation-Token")
-    if validation_token:
-        return Response(status_code=status.HTTP_200_OK,
-                        headers={"Validation-Token": validation_token})
-
+    # 1. The URL secret (RC_WEBHOOK_SECRET) — checked first, so nobody can
+    #    use this route as an echo service.
     if not ringcentral_client.validate_webhook_secret(secret):
         raise ForbiddenError("Invalid webhook secret", code="ringcentral_webhook_secret_invalid")
 
+    # 2. Subscription-validation handshake on create/renew: echo the
+    #    Validation-Token header, HTTP 200, JSON content type, tiny body —
+    #    RingCentral requires < 3000 ms and <= 1024 bytes (SUB-525 otherwise).
+    validation_token = request.headers.get("Validation-Token")
+    if validation_token:
+        return Response(status_code=status.HTTP_200_OK, media_type="application/json",
+                        headers={"Validation-Token": validation_token})
+
+    # 3. RC-BE-3: every delivery carries the deliveryMode.verificationToken we
+    #    registered, in a Verification-Token header.
+    if not ringcentral_client.validate_verification_token(request.headers.get("Verification-Token")):
+        raise ForbiddenError("Invalid webhook verification token",
+                             code="ringcentral_webhook_token_invalid")
+
     raw = await request.body()
+    await run_in_threadpool(sms_service.record_webhook_event, db)
     try:
         payload = await request.json()
     except Exception:  # noqa: BLE001 — malformed body: ack, don't retry-loop it
@@ -162,5 +187,6 @@ async def ringcentral_webhook(secret: str, request: Request, db: DbSession):
     body = payload.get("body") if isinstance(payload, dict) else None
     if not isinstance(body, dict):
         return Response(status_code=status.HTTP_200_OK)
-    await run_in_threadpool(sms_service.route_webhook_event, db, body, raw_body=raw)
+    event = payload.get("event") if isinstance(payload.get("event"), str) else None
+    await run_in_threadpool(sms_service.route_webhook_event, db, body, event=event, raw_body=raw)
     return Response(status_code=status.HTTP_200_OK)

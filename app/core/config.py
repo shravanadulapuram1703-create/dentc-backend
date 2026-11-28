@@ -370,11 +370,13 @@ class Settings(BaseSettings):
     # not a fixed per-number callback URL like Twilio's StatusCallback.
     # Subscriptions expire and must be renewed (see sms_service.
     # ensure_subscription, run from the same scheduler as the SMS-9
-    # reminders job) — RC_SUBSCRIPTION_EXPIRES_IN_SECONDS is the documented
-    # max (7 days); renewal fires once only RC_SUBSCRIPTION_RENEW_BEFORE_
-    # SECONDS of that remains.
-    RC_SUBSCRIPTION_EXPIRES_IN_SECONDS: int = 604800
-    RC_SUBSCRIPTION_RENEW_BEFORE_SECONDS: int = 86400
+    # reminders job + POST /sms/maintenance/run + app start-up). WebHook
+    # subscriptions may live up to 315360000 s (10 years, rc-platform.yml
+    # UpdateSubscriptionRequest.expiresIn); 30 days keeps a dead URL from
+    # lingering. Renewal fires once only RC_SUBSCRIPTION_RENEW_BEFORE_SECONDS
+    # of that remains.
+    RC_SUBSCRIPTION_EXPIRES_IN_SECONDS: int = 2592000
+    RC_SUBSCRIPTION_RENEW_BEFORE_SECONDS: int = 604800
     # RingCentral's subscription-creation handshake (a "Validation-Token"
     # header we must echo back) only proves the URL is reachable and under
     # our control at creation/renewal time — it is not confirmed to be a
@@ -384,6 +386,19 @@ class Settings(BaseSettings):
     # mismatching it is rejected before anything is read. Only ever unset
     # for local tunnel testing.
     RC_WEBHOOK_SECRET: str | None = None
+    # RC-BE-3: registered as deliveryMode.verificationToken on every
+    # subscription; RingCentral echoes it in a ``Verification-Token`` header
+    # on each delivery and the webhook rejects a mismatch. Unset → derived
+    # from RC_WEBHOOK_SECRET (see ringcentral_client.webhook_verification_token).
+    RC_WEBHOOK_VERIFICATION_TOKEN: str | None = None   # SECRET
+    # RC-BE-1: the message-store feed carries no status, so outbound rows still
+    # ``queued``/``sent`` are read back from RingCentral (GET message-store/{id},
+    # usage group Light). Rows older than this are left alone (many carriers
+    # never send a delivery receipt); at most this many are read per pass.
+    RC_STATUS_SWEEP_MAX_AGE_HOURS: int = 24
+    RC_STATUS_SWEEP_LIMIT: int = 20
+    # RC-BE-2: create/renew the webhook subscription when the app starts.
+    RC_ENSURE_SUBSCRIPTION_ON_STARTUP: bool = True
     # SMS-8: per-tenant outbound throttle. Redis-backed; disabled when Redis
     # is off.
     SMS_RATE_LIMIT_PER_MINUTE: int = 60
@@ -398,6 +413,14 @@ class Settings(BaseSettings):
     # SMS-9: a reminder whose send-by moment is older than this is skipped
     # rather than blasted late after an outage.
     SMS_REMINDER_CATCHUP_HOURS: int = 6
+    # SMS-AUTO-1: platform default for "a NO reply cancels the appointment"
+    # when neither the office (offices.sms_auto_cancel_on_no) nor the tenant
+    # (account_communications.sms_auto_cancel_on_no) says otherwise.
+    SMS_AUTO_CANCEL_ON_NO: bool = True
+    # SMS-AUTO-3: a YES/NO/R to a text with no appointment_id acts on the
+    # patient's *single* upcoming appointment starting within this many days;
+    # zero or several candidates → needs_attention, never a guess.
+    SMS_REPLY_FALLBACK_DAYS: int = 7
 
     # ── PROC-7c: supporting-records readiness ───────────────────────────────
     # A perio chart older than this (months, counted back from the date of
@@ -486,6 +509,11 @@ class Settings(BaseSettings):
     # different clients sharing one Redis instance never see each other's
     # envelopes. Empty keeps today's channel names (msg:{tenant}:{user}).
     REDIS_NAMESPACE: str = ""
+    # SEC-05 / BD-01: the engine's office rule is strict — a user with zero
+    # ``user_offices`` rows gets no office data in reports (unlike the rest of the
+    # app). True restores tenant-wide access for such users on a client whose
+    # assignments are not set up yet (shadow window only, 08 §4.1 S-4).
+    REPORT_UNGATED_OFFICE_ACCESS: bool = False
 
     # ── Logging ────────────────────────────────────────────────────────────
     LOG_LEVEL: str = "INFO"

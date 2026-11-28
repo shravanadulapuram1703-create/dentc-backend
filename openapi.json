@@ -13818,6 +13818,355 @@
         }
       }
     },
+    "/api/v1/reports/catalog": {
+      "get": {
+        "tags": [
+          "Reports"
+        ],
+        "summary": "Reports the caller may run (engine catalog)",
+        "operationId": "list_report_catalog",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this category",
+              "title": "Category"
+            },
+            "description": "Only this category"
+          },
+          {
+            "name": "include_unavailable",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Also list refused reports (title and category only, can_run false)",
+              "default": false,
+              "title": "Include Unavailable"
+            },
+            "description": "Also list refused reports (title and category only, can_run false)"
+          },
+          {
+            "name": "X-Tenant-ID",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportCatalog"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/reports/definitions/{report_key}": {
+      "get": {
+        "tags": [
+          "Reports"
+        ],
+        "summary": "Report definition for the caller",
+        "operationId": "get_report_definition",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "report_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Report Key"
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-None-Match"
+            }
+          },
+          {
+            "name": "X-Tenant-ID",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportDefinitionRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "304": {
+            "description": "Not modified (ETag matched)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/reports/definitions/{report_key}/validate": {
+      "post": {
+        "tags": [
+          "Reports"
+        ],
+        "summary": "Validate and normalise report parameters without running",
+        "operationId": "validate_report_parameters",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "report_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Report Key"
+            }
+          },
+          {
+            "name": "X-Tenant-ID",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportValidateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportValidateResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        }
+      }
+    },
     "/api/v1/dashboard/summary": {
       "get": {
         "tags": [
@@ -43040,6 +43389,130 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SmsReminderRunResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        }
+      }
+    },
+    "/api/v1/sms/maintenance/run": {
+      "post": {
+        "tags": [
+          "Communications"
+        ],
+        "summary": "Keep the RingCentral webhook subscription alive and read back pending statuses (cron entry point, RC-BE-1/2)",
+        "operationId": "run_sms_maintenance",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmsMaintenanceResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/sms/subscription/ensure": {
+      "post": {
+        "tags": [
+          "Communications"
+        ],
+        "summary": "Create / renew the RingCentral webhook subscription now (force=true re-creates it)",
+        "operationId": "ensure_sms_subscription",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "force",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Force"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmsSubscriptionEnsureResult"
                 }
               }
             }
@@ -103191,6 +103664,42 @@
             "description": "Filter by client_id"
           },
           {
+            "name": "action_taken",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by action_taken",
+              "title": "Action Taken"
+            },
+            "description": "Filter by action_taken"
+          },
+          {
+            "name": "action_appointment_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by action_appointment_id",
+              "title": "Action Appointment Id"
+            },
+            "description": "Filter by action_appointment_id"
+          },
+          {
             "name": "date_from",
             "in": "query",
             "required": false,
@@ -103283,6 +103792,24 @@
             "description": "Filter by unread_replies"
           },
           {
+            "name": "has_action",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by has_action",
+              "title": "Has Action"
+            },
+            "description": "Filter by has_action"
+          },
+          {
             "name": "sent_at_from",
             "in": "query",
             "required": false,
@@ -103357,6 +103884,44 @@
               "title": "Reply Received On To"
             },
             "description": "reply_received_on <= (inclusive upper bound)"
+          },
+          {
+            "name": "action_taken_at_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "action_taken_at >= (inclusive lower bound)",
+              "title": "Action Taken At From"
+            },
+            "description": "action_taken_at >= (inclusive lower bound)"
+          },
+          {
+            "name": "action_taken_at_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "action_taken_at <= (inclusive upper bound)",
+              "title": "Action Taken At To"
+            },
+            "description": "action_taken_at <= (inclusive upper bound)"
           },
           {
             "name": "page",
@@ -116202,6 +116767,10 @@
             ],
             "title": "Sms Reminder Template Id"
           },
+          "sms_auto_cancel_on_no": {
+            "type": "boolean",
+            "title": "Sms Auto Cancel On No"
+          },
           "id": {
             "type": "integer",
             "title": "Id"
@@ -116243,6 +116812,7 @@
           "sms_quiet_hours_start",
           "sms_quiet_hours_end",
           "sms_reminders_enabled",
+          "sms_auto_cancel_on_no",
           "id",
           "created_at"
         ],
@@ -116614,6 +117184,17 @@
               }
             ],
             "title": "Sms Reminder Template Id"
+          },
+          "sms_auto_cancel_on_no": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sms Auto Cancel On No"
           },
           "ein": {
             "anyOf": [
@@ -126481,6 +127062,17 @@
               }
             ],
             "title": "Appointnow Payment Amount"
+          },
+          "sms_auto_cancel_on_no": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sms Auto Cancel On No"
           },
           "deleted_at": {
             "anyOf": [
@@ -159607,6 +160199,17 @@
             ],
             "title": "Appointnow Payment Amount"
           },
+          "sms_auto_cancel_on_no": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sms Auto Cancel On No"
+          },
           "deleted_at": {
             "anyOf": [
               {
@@ -162097,14 +162700,12 @@
         "properties": {
           "alert_code": {
             "type": "string",
-            "maxLength": 100,
             "title": "Alert Code"
           },
           "alert_label": {
             "anyOf": [
               {
-                "type": "string",
-                "maxLength": 255
+                "type": "string"
               },
               {
                 "type": "null"
@@ -162115,8 +162716,7 @@
           "section": {
             "anyOf": [
               {
-                "type": "string",
-                "maxLength": 100
+                "type": "string"
               },
               {
                 "type": "null"
@@ -162127,7 +162727,12 @@
           "response": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "enum": [
+                  "yes",
+                  "no",
+                  "unknown"
+                ]
               },
               {
                 "type": "null"
@@ -162173,8 +162778,7 @@
         "required": [
           "alert_code"
         ],
-        "title": "MedicalAlertIn",
-        "description": "One alert answer on the composite. Same vocabulary as the generic\nresource (``yes|no|unknown``, MH-5) \u2014 case-folded rather than a strict\n``Literal`` so a ``\"Yes\"`` from a form does not 422 the whole registration."
+        "title": "MedicalAlertIn"
       },
       "MedicalAlertSummary": {
         "properties": {
@@ -163773,7 +164377,7 @@
             "anyOf": [
               {
                 "items": {
-                  "$ref": "#/components/schemas/app__schemas__medical_history__MedicalAlertIn"
+                  "$ref": "#/components/schemas/MedicalAlertIn"
                 },
                 "type": "array"
               },
@@ -166685,6 +167289,17 @@
               }
             ],
             "title": "Appointnow Payment Amount"
+          },
+          "sms_auto_cancel_on_no": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sms Auto Cancel On No"
           }
         },
         "type": "object",
@@ -167893,6 +168508,17 @@
               }
             ],
             "title": "Appointnow Payment Amount"
+          },
+          "sms_auto_cancel_on_no": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sms Auto Cancel On No"
           },
           "deleted_at": {
             "anyOf": [
@@ -169135,6 +169761,17 @@
               }
             ],
             "title": "Appointnow Payment Amount"
+          },
+          "sms_auto_cancel_on_no": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sms Auto Cancel On No"
           }
         },
         "type": "object",
@@ -206636,7 +207273,7 @@
           },
           "medical_alerts": {
             "items": {
-              "$ref": "#/components/schemas/MedicalAlertIn"
+              "$ref": "#/components/schemas/app__schemas__patient_intake__MedicalAlertIn"
             },
             "type": "array",
             "title": "Medical Alerts"
@@ -207273,6 +207910,585 @@
         ],
         "title": "ReplyRef"
       },
+      "ReportAccess": {
+        "properties": {
+          "can_run": {
+            "type": "boolean",
+            "title": "Can Run"
+          },
+          "can_print": {
+            "type": "boolean",
+            "title": "Can Print"
+          },
+          "can_export": {
+            "type": "boolean",
+            "title": "Can Export"
+          },
+          "export_formats": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "pdf",
+                "xlsx",
+                "csv"
+              ]
+            },
+            "type": "array",
+            "title": "Export Formats"
+          },
+          "can_schedule": {
+            "type": "boolean",
+            "title": "Can Schedule"
+          },
+          "can_share": {
+            "type": "boolean",
+            "title": "Can Share"
+          },
+          "can_commit": {
+            "type": "boolean",
+            "title": "Can Commit"
+          },
+          "hidden_data_classes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Hidden Data Classes"
+          },
+          "hidden_parameters": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Hidden Parameters"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "can_run",
+          "can_print",
+          "can_export",
+          "can_schedule",
+          "can_share",
+          "can_commit"
+        ],
+        "title": "ReportAccess"
+      },
+      "ReportAvailabilityRead": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "applies_to": {
+            "title": "Applies To"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "ReportAvailabilityRead"
+      },
+      "ReportBlockRead": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "shape": {
+            "type": "string",
+            "enum": [
+              "table",
+              "matrix",
+              "key_value"
+            ],
+            "title": "Shape"
+          },
+          "placement": {
+            "type": "string",
+            "enum": [
+              "main",
+              "report_start",
+              "report_end",
+              "after_group"
+            ],
+            "title": "Placement"
+          },
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/ReportColumnRead"
+            },
+            "type": "array",
+            "title": "Columns"
+          },
+          "grouping": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReportGroupingRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sort_options": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ReportSortOptionRead"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sort Options"
+          },
+          "default_sort": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ReportSortKey"
+                },
+                "type": "array"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Sort"
+          },
+          "row_id_column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row Id Column"
+          },
+          "pivot": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pivot"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key",
+          "shape",
+          "placement",
+          "columns"
+        ],
+        "title": "ReportBlockRead"
+      },
+      "ReportCatalog": {
+        "properties": {
+          "categories": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Categories"
+          },
+          "reports": {
+            "items": {
+              "$ref": "#/components/schemas/ReportCatalogEntry"
+            },
+            "type": "array",
+            "title": "Reports"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ReportCatalog",
+        "description": "Reports the caller may see, grouped client-side by ``category``."
+      },
+      "ReportCatalogEntry": {
+        "properties": {
+          "report_key": {
+            "type": "string",
+            "title": "Report Key",
+            "examples": [
+              "daily.production_report"
+            ]
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "category": {
+            "type": "string",
+            "title": "Category",
+            "examples": [
+              "daily"
+            ]
+          },
+          "subcategory": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subcategory"
+          },
+          "phase": {
+            "type": "string",
+            "title": "Phase",
+            "examples": [
+              "P1"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "default": "active"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "default": ""
+          },
+          "legacy_names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Legacy Names"
+          },
+          "keywords": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Keywords"
+          },
+          "icon_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Key"
+          },
+          "cost_class": {
+            "type": "string",
+            "title": "Cost Class",
+            "default": "interactive"
+          },
+          "output_formats": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Output Formats"
+          },
+          "access": {
+            "$ref": "#/components/schemas/ReportAccess"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "report_key",
+          "title",
+          "category",
+          "phase",
+          "access"
+        ],
+        "title": "ReportCatalogEntry"
+      },
+      "ReportColumnEntity": {
+        "properties": {
+          "entity": {
+            "type": "string",
+            "title": "Entity"
+          },
+          "id_column": {
+            "type": "string",
+            "title": "Id Column"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "entity",
+          "id_column"
+        ],
+        "title": "ReportColumnEntity"
+      },
+      "ReportColumnRead": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "text",
+              "integer",
+              "decimal",
+              "money",
+              "percent",
+              "date",
+              "datetime",
+              "time",
+              "duration",
+              "boolean",
+              "enum",
+              "id"
+            ],
+            "title": "Type"
+          },
+          "format": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Format"
+          },
+          "align": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Align"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width"
+          },
+          "hidden": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hidden"
+          },
+          "data_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Class"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReportTotalRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "visible_when": {
+            "title": "Visible When"
+          },
+          "default_visible": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Visible"
+          },
+          "entity": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReportColumnEntity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "drill": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drill"
+          },
+          "sortable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sortable"
+          },
+          "null_display": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Null Display"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "export": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "boolean"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Export"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "type",
+          "data_class"
+        ],
+        "title": "ReportColumnRead"
+      },
+      "ReportCriteriaEcho": {
+        "properties": {
+          "param": {
+            "type": "string",
+            "title": "Param"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "value": {
+            "title": "Value"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "param",
+          "label",
+          "text"
+        ],
+        "title": "ReportCriteriaEcho"
+      },
+      "ReportCsvOutput": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "include_header_block": {
+            "type": "boolean",
+            "title": "Include Header Block"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "enabled",
+          "include_header_block"
+        ],
+        "title": "ReportCsvOutput"
+      },
       "ReportDay": {
         "properties": {
           "date": {
@@ -207325,6 +208541,406 @@
           "issues"
         ],
         "title": "ReportDay"
+      },
+      "ReportDefinitionRead": {
+        "properties": {
+          "report_key": {
+            "type": "string",
+            "title": "Report Key",
+            "examples": [
+              "daily.production_report"
+            ]
+          },
+          "definition_version": {
+            "type": "integer",
+            "title": "Definition Version"
+          },
+          "definition_hash": {
+            "type": "string",
+            "title": "Definition Hash"
+          },
+          "category": {
+            "type": "string",
+            "title": "Category"
+          },
+          "subcategory": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subcategory"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "standard",
+              "worklist",
+              "custom"
+            ],
+            "title": "Kind"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "beta",
+              "hidden",
+              "deprecated"
+            ],
+            "title": "Status"
+          },
+          "phase": {
+            "type": "string",
+            "title": "Phase"
+          },
+          "interim": {
+            "type": "boolean",
+            "title": "Interim"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "title_templates": {
+            "items": {
+              "$ref": "#/components/schemas/ReportTitleTemplate"
+            },
+            "type": "array",
+            "title": "Title Templates"
+          },
+          "legacy_names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Legacy Names"
+          },
+          "legacy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReportLegacyRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "legacy_unmapped": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Legacy Unmapped"
+          },
+          "legacy_actions": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Legacy Actions"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "keywords": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Keywords"
+          },
+          "icon_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Key"
+          },
+          "right_code": {
+            "type": "string",
+            "title": "Right Code"
+          },
+          "action_right_codes": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Action Right Codes"
+          },
+          "access": {
+            "$ref": "#/components/schemas/ReportAccess"
+          },
+          "cost_class": {
+            "type": "string",
+            "enum": [
+              "instant",
+              "interactive",
+              "background"
+            ],
+            "title": "Cost Class"
+          },
+          "side_effects": {
+            "type": "string",
+            "enum": [
+              "none",
+              "writes"
+            ],
+            "title": "Side Effects"
+          },
+          "paging_mode": {
+            "type": "string",
+            "enum": [
+              "snapshot",
+              "live"
+            ],
+            "title": "Paging Mode"
+          },
+          "datasets": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Datasets"
+          },
+          "freshness": {
+            "type": "string",
+            "title": "Freshness"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ReportScopeRead"
+          },
+          "date_basis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date Basis"
+          },
+          "week_start": {
+            "type": "string",
+            "enum": [
+              "iso",
+              "payroll"
+            ],
+            "title": "Week Start"
+          },
+          "schedulable": {
+            "type": "boolean",
+            "title": "Schedulable"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/ReportLimitsRead"
+          },
+          "parameters": {
+            "items": {
+              "$ref": "#/components/schemas/ReportParameterRead"
+            },
+            "type": "array",
+            "title": "Parameters"
+          },
+          "report_formats": {
+            "items": {
+              "$ref": "#/components/schemas/ReportFormatRead"
+            },
+            "type": "array",
+            "title": "Report Formats"
+          },
+          "outputs": {
+            "$ref": "#/components/schemas/ReportOutputsRead"
+          },
+          "page_break_options": {
+            "items": {
+              "$ref": "#/components/schemas/ReportPageBreakOption"
+            },
+            "type": "array",
+            "title": "Page Break Options"
+          },
+          "drill_targets": {
+            "items": {
+              "$ref": "#/components/schemas/ReportDrillTargetRead"
+            },
+            "type": "array",
+            "title": "Drill Targets"
+          },
+          "row_actions": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Row Actions"
+          },
+          "bulk_actions": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Bulk Actions"
+          },
+          "availability": {
+            "items": {
+              "$ref": "#/components/schemas/ReportAvailabilityRead"
+            },
+            "type": "array",
+            "title": "Availability"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "report_key",
+          "definition_version",
+          "definition_hash",
+          "category",
+          "kind",
+          "status",
+          "phase",
+          "interim",
+          "title",
+          "title_templates",
+          "legacy_names",
+          "legacy_unmapped",
+          "legacy_actions",
+          "description",
+          "keywords",
+          "right_code",
+          "action_right_codes",
+          "access",
+          "cost_class",
+          "side_effects",
+          "paging_mode",
+          "datasets",
+          "freshness",
+          "scope",
+          "week_start",
+          "schedulable",
+          "limits",
+          "parameters",
+          "report_formats",
+          "outputs",
+          "page_break_options",
+          "drill_targets",
+          "row_actions",
+          "bulk_actions",
+          "availability"
+        ],
+        "title": "ReportDefinitionRead"
+      },
+      "ReportDrillRecord": {
+        "properties": {
+          "entity": {
+            "type": "string",
+            "title": "Entity"
+          },
+          "id_column": {
+            "type": "string",
+            "title": "Id Column"
+          },
+          "route_key": {
+            "type": "string",
+            "title": "Route Key"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "entity",
+          "id_column",
+          "route_key"
+        ],
+        "title": "ReportDrillRecord"
+      },
+      "ReportDrillTargetRead": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "report",
+              "rows",
+              "record"
+            ],
+            "title": "Kind"
+          },
+          "report_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Key"
+          },
+          "param_map": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Param Map"
+          },
+          "record": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReportDrillRecord"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "right_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Right Code"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "kind"
+        ],
+        "title": "ReportDrillTargetRead"
       },
       "ReportEntry": {
         "properties": {
@@ -207408,6 +209024,919 @@
         ],
         "title": "ReportEntry"
       },
+      "ReportForcedValue": {
+        "properties": {
+          "when": {
+            "title": "When"
+          },
+          "value": {
+            "title": "Value"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "when",
+          "value"
+        ],
+        "title": "ReportForcedValue"
+      },
+      "ReportFormatRead": {
+        "properties": {
+          "value": {
+            "type": "string",
+            "title": "Value"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "legacy_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Legacy Label"
+          },
+          "enabled_when": {
+            "title": "Enabled When"
+          },
+          "cost_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Class"
+          },
+          "side_effects": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Side Effects"
+          },
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/ReportBlockRead"
+            },
+            "type": "array",
+            "title": "Blocks"
+          },
+          "summary_cards": {
+            "items": {
+              "$ref": "#/components/schemas/ReportSummaryCardRead"
+            },
+            "type": "array",
+            "title": "Summary Cards"
+          },
+          "charts": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Charts"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "value",
+          "label",
+          "blocks",
+          "summary_cards",
+          "charts"
+        ],
+        "title": "ReportFormatRead"
+      },
+      "ReportGrandTotal": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "title": "ReportGrandTotal"
+      },
+      "ReportGroupLevelRead": {
+        "properties": {
+          "key_columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Key Columns"
+          },
+          "when": {
+            "title": "When"
+          },
+          "header_template": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Header Template"
+          },
+          "subtotal": {
+            "type": "boolean",
+            "title": "Subtotal"
+          },
+          "subtotal_label_template": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subtotal Label Template"
+          },
+          "sort": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ReportSortKey"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sort"
+          },
+          "page_break_allowed": {
+            "type": "boolean",
+            "title": "Page Break Allowed"
+          },
+          "trailer_blocks": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Trailer Blocks"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key_columns",
+          "subtotal",
+          "page_break_allowed",
+          "trailer_blocks"
+        ],
+        "title": "ReportGroupLevelRead"
+      },
+      "ReportGroupOptionRead": {
+        "properties": {
+          "value": {
+            "type": "string",
+            "title": "Value"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "legacy_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Legacy Label"
+          },
+          "levels": {
+            "items": {
+              "$ref": "#/components/schemas/ReportGroupLevelRead"
+            },
+            "type": "array",
+            "title": "Levels"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "value",
+          "label",
+          "levels"
+        ],
+        "title": "ReportGroupOptionRead"
+      },
+      "ReportGroupingRead": {
+        "properties": {
+          "max_levels": {
+            "type": "integer",
+            "title": "Max Levels"
+          },
+          "grand_total": {
+            "$ref": "#/components/schemas/ReportGrandTotal"
+          },
+          "subtotal_position": {
+            "type": "string",
+            "enum": [
+              "after",
+              "before"
+            ],
+            "title": "Subtotal Position"
+          },
+          "fixed_outer": {
+            "items": {
+              "$ref": "#/components/schemas/ReportGroupLevelRead"
+            },
+            "type": "array",
+            "title": "Fixed Outer"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/ReportGroupOptionRead"
+            },
+            "type": "array",
+            "title": "Options"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "max_levels",
+          "grand_total",
+          "subtotal_position",
+          "fixed_outer",
+          "options"
+        ],
+        "title": "ReportGroupingRead"
+      },
+      "ReportLegacyRef": {
+        "properties": {
+          "folder": {
+            "type": "string",
+            "title": "Folder"
+          },
+          "report_id": {
+            "type": "string",
+            "title": "Report Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "folder",
+          "report_id"
+        ],
+        "title": "ReportLegacyRef"
+      },
+      "ReportLimitsRead": {
+        "properties": {
+          "max_rows_inline": {
+            "type": "integer",
+            "title": "Max Rows Inline"
+          },
+          "max_rows": {
+            "type": "integer",
+            "title": "Max Rows"
+          },
+          "max_rows_export": {
+            "type": "integer",
+            "title": "Max Rows Export"
+          },
+          "max_date_span_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Date Span Days"
+          },
+          "max_pivot_columns": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Pivot Columns"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "max_rows_inline",
+          "max_rows",
+          "max_rows_export"
+        ],
+        "title": "ReportLimitsRead"
+      },
+      "ReportOptionRead": {
+        "properties": {
+          "value": {
+            "type": "string",
+            "title": "Value"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "legacy_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Legacy Label"
+          },
+          "enabled_when": {
+            "title": "Enabled When"
+          },
+          "visible_when": {
+            "title": "Visible When"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "value",
+          "label"
+        ],
+        "title": "ReportOptionRead"
+      },
+      "ReportOutputsRead": {
+        "properties": {
+          "screen": {
+            "$ref": "#/components/schemas/ReportScreenOutput"
+          },
+          "pdf": {
+            "$ref": "#/components/schemas/ReportPdfOutput"
+          },
+          "xlsx": {
+            "$ref": "#/components/schemas/ReportXlsxOutput"
+          },
+          "csv": {
+            "$ref": "#/components/schemas/ReportCsvOutput"
+          },
+          "export_shapes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Export Shapes"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "screen",
+          "pdf",
+          "xlsx",
+          "csv",
+          "export_shapes"
+        ],
+        "title": "ReportOutputsRead"
+      },
+      "ReportPageBreakOption": {
+        "properties": {
+          "value": {
+            "type": "string",
+            "title": "Value"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "legacy_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Legacy Label"
+          },
+          "level": {
+            "type": "string",
+            "title": "Level"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "value",
+          "label",
+          "level"
+        ],
+        "title": "ReportPageBreakOption"
+      },
+      "ReportParamIssue": {
+        "properties": {
+          "param": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Param"
+          },
+          "value_key": {
+            "type": "string",
+            "title": "Value Key"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "value_key",
+          "code",
+          "message"
+        ],
+        "title": "ReportParamIssue"
+      },
+      "ReportParameterRead": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "type": {
+            "type": "string",
+            "title": "Type"
+          },
+          "value_keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Value Keys"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "section": {
+            "type": "string",
+            "title": "Section"
+          },
+          "order": {
+            "type": "integer",
+            "title": "Order"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "query",
+              "layout",
+              "output"
+            ],
+            "title": "Role"
+          },
+          "required": {
+            "type": "boolean",
+            "title": "Required"
+          },
+          "default": {
+            "title": "Default"
+          },
+          "default_differs_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Differs Reason"
+          },
+          "help_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Help Text"
+          },
+          "options": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ReportOptionRead"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options"
+          },
+          "options_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options Source"
+          },
+          "depends_on": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Depends On"
+          },
+          "required_when": {
+            "title": "Required When"
+          },
+          "enabled_when": {
+            "title": "Enabled When"
+          },
+          "visible_when": {
+            "title": "Visible When"
+          },
+          "disabled_value": {
+            "title": "Disabled Value"
+          },
+          "forced_when": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ReportForcedValue"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forced When"
+          },
+          "validation": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Validation"
+          },
+          "accepts_all": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accepts All"
+          },
+          "accepts_none": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accepts None"
+          },
+          "data_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Class"
+          },
+          "legacy_control_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Legacy Control Ids"
+          },
+          "legacy_option_map": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Legacy Option Map"
+          },
+          "legacy_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Legacy Note"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key",
+          "type",
+          "value_keys",
+          "label",
+          "section",
+          "order",
+          "role",
+          "required"
+        ],
+        "title": "ReportParameterRead"
+      },
+      "ReportPdfOutput": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "layout": {
+            "type": "string",
+            "title": "Layout"
+          },
+          "orientation": {
+            "type": "string",
+            "enum": [
+              "portrait",
+              "landscape",
+              "auto"
+            ],
+            "title": "Orientation"
+          },
+          "page_size": {
+            "type": "string",
+            "title": "Page Size"
+          },
+          "letterhead": {
+            "type": "boolean",
+            "title": "Letterhead"
+          },
+          "criteria_echo": {
+            "type": "string",
+            "enum": [
+              "footer",
+              "header",
+              "none"
+            ],
+            "title": "Criteria Echo"
+          },
+          "repeat_header": {
+            "type": "boolean",
+            "title": "Repeat Header"
+          },
+          "max_rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Rows"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "enabled",
+          "layout",
+          "orientation",
+          "page_size",
+          "letterhead",
+          "criteria_echo",
+          "repeat_header"
+        ],
+        "title": "ReportPdfOutput"
+      },
+      "ReportScopeRead": {
+        "properties": {
+          "office_mode": {
+            "type": "string",
+            "enum": [
+              "required",
+              "optional",
+              "none"
+            ],
+            "title": "Office Mode"
+          },
+          "office_attribution": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Office Attribution"
+          },
+          "provider_attribution": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Attribution"
+          },
+          "provider_restriction": {
+            "type": "string",
+            "title": "Provider Restriction"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "office_mode",
+          "provider_restriction"
+        ],
+        "title": "ReportScopeRead"
+      },
+      "ReportScreenOutput": {
+        "properties": {
+          "default_page_size": {
+            "type": "integer",
+            "title": "Default Page Size"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "default_page_size"
+        ],
+        "title": "ReportScreenOutput"
+      },
+      "ReportSortKey": {
+        "properties": {
+          "column": {
+            "type": "string",
+            "title": "Column"
+          },
+          "dir": {
+            "type": "string",
+            "enum": [
+              "asc",
+              "desc"
+            ],
+            "title": "Dir"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "column",
+          "dir"
+        ],
+        "title": "ReportSortKey"
+      },
+      "ReportSortOptionRead": {
+        "properties": {
+          "value": {
+            "type": "string",
+            "title": "Value"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "legacy_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Legacy Label"
+          },
+          "keys": {
+            "items": {
+              "$ref": "#/components/schemas/ReportSortKey"
+            },
+            "type": "array",
+            "title": "Keys"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "value",
+          "label",
+          "keys"
+        ],
+        "title": "ReportSortOptionRead"
+      },
       "ReportSummary": {
         "properties": {
           "production": {
@@ -207486,6 +210015,115 @@
         ],
         "title": "ReportSummary",
         "description": "Executive-dashboard KPIs for a tenant/office over [date_from, date_to].\n\n``outstanding_ar`` is cumulative (all-time as of ``date_to``), not bounded by\n``date_from`` \u2014 receivables are a running balance, not a windowed flow."
+      },
+      "ReportSummaryCardRead": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "block": {
+            "type": "string",
+            "title": "Block"
+          },
+          "column": {
+            "type": "string",
+            "title": "Column"
+          },
+          "format": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Format"
+          },
+          "drill": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drill"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "block",
+          "column"
+        ],
+        "title": "ReportSummaryCardRead"
+      },
+      "ReportTitleTemplate": {
+        "properties": {
+          "when": {
+            "title": "When"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "when",
+          "title"
+        ],
+        "title": "ReportTitleTemplate"
+      },
+      "ReportTotalRead": {
+        "properties": {
+          "fn": {
+            "type": "string",
+            "title": "Fn"
+          },
+          "args": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Args"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "fn"
+        ],
+        "title": "ReportTotalRead"
       },
       "ReportTotals": {
         "properties": {
@@ -207688,6 +210326,222 @@
           "totals"
         ],
         "title": "ReportUser"
+      },
+      "ReportValidateRequest": {
+        "properties": {
+          "params": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Params",
+            "examples": [
+              {
+                "date_preset": "month_to_date"
+              }
+            ]
+          },
+          "working_office_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Working Office Id",
+            "examples": [
+              108
+            ]
+          },
+          "context": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ReportValidateRequest"
+      },
+      "ReportValidateResponse": {
+        "properties": {
+          "valid": {
+            "type": "boolean",
+            "title": "Valid"
+          },
+          "params": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Params"
+          },
+          "disabled": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Disabled"
+          },
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/ReportParamIssue"
+            },
+            "type": "array",
+            "title": "Errors"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/ReportWarning"
+            },
+            "type": "array",
+            "title": "Warnings"
+          },
+          "ctx": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Ctx"
+          },
+          "cost_class": {
+            "type": "string",
+            "enum": [
+              "instant",
+              "interactive",
+              "background"
+            ],
+            "title": "Cost Class"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "criteria_echo": {
+            "items": {
+              "$ref": "#/components/schemas/ReportCriteriaEcho"
+            },
+            "type": "array",
+            "title": "Criteria Echo"
+          },
+          "reference_time_zone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Time Zone"
+          },
+          "reference_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Date"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "valid",
+          "params",
+          "disabled",
+          "errors",
+          "warnings",
+          "ctx",
+          "cost_class",
+          "title",
+          "criteria_echo"
+        ],
+        "title": "ReportValidateResponse",
+        "description": "``errors[]`` empty = the parameters are valid and ``params`` is resolved."
+      },
+      "ReportWarning": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "param": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Param"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "title": "ReportWarning"
+      },
+      "ReportXlsxOutput": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "sheet_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sheet Name"
+          },
+          "freeze_header": {
+            "type": "boolean",
+            "title": "Freeze Header"
+          },
+          "autofilter": {
+            "type": "boolean",
+            "title": "Autofilter"
+          },
+          "outline_groups": {
+            "type": "boolean",
+            "title": "Outline Groups"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "enabled",
+          "freeze_header",
+          "autofilter",
+          "outline_groups"
+        ],
+        "title": "ReportXlsxOutput"
       },
       "RequestListResponse": {
         "properties": {
@@ -212107,6 +214961,73 @@
               }
             ],
             "title": "Reminders Enabled"
+          },
+          "provider": {
+            "type": "string",
+            "title": "Provider",
+            "description": "SMS provider behind the gateway",
+            "default": "ringcentral"
+          },
+          "subscription": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SmsSubscriptionHealth"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reply_keywords": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Reply Keywords",
+            "description": "SMS-AUTO-5: intent -> keywords the webhook classifies on (intents use the reply_intent vocabulary)"
+          },
+          "reply_keyword_match": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Reply Keyword Match",
+            "description": "intent -> first_word | whole_body"
+          },
+          "reply_fallback_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reply Fallback Days",
+            "description": "SMS-AUTO-3: a reply to a text with no appointment acts on the patient's single upcoming appointment within this many days"
+          },
+          "auto_cancel_on_no": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto Cancel On No",
+            "description": "SMS-AUTO-1: a NO reply cancels the upcoming appointment (tenant default)"
+          },
+          "auto_cancel_on_no_offices": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "type": "object",
+            "title": "Auto Cancel On No Offices",
+            "description": "Per-office overrides of auto_cancel_on_no (office id -> value)"
           }
         },
         "type": "object",
@@ -212206,6 +215127,22 @@
           "offices"
         ],
         "title": "SmsInboxSummary"
+      },
+      "SmsMaintenanceResult": {
+        "properties": {
+          "subscription": {
+            "$ref": "#/components/schemas/SmsSubscriptionEnsureResult"
+          },
+          "status_sweep": {
+            "$ref": "#/components/schemas/SmsStatusSweepResult"
+          }
+        },
+        "type": "object",
+        "required": [
+          "subscription",
+          "status_sweep"
+        ],
+        "title": "SmsMaintenanceResult"
       },
       "SmsMarkReadRequest": {
         "properties": {
@@ -212486,7 +215423,15 @@
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 20
+                "enum": [
+                  "confirm",
+                  "reschedule",
+                  "cancel",
+                  "stop",
+                  "start",
+                  "help",
+                  "other"
+                ]
               },
               {
                 "type": "null"
@@ -212504,6 +215449,60 @@
               }
             ],
             "title": "Needs Attention"
+          },
+          "action_taken": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "appointment_confirmed",
+                  "appointment_cancelled",
+                  "added_to_call_list",
+                  "opted_out",
+                  "opted_in",
+                  "none"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Taken"
+          },
+          "action_taken_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Taken At"
+          },
+          "action_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Error"
+          },
+          "action_appointment_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 50
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Appointment Id"
           },
           "candidate_patient_ids": {
             "anyOf": [
@@ -212798,7 +215797,16 @@
           "reply_intent": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "enum": [
+                  "confirm",
+                  "reschedule",
+                  "cancel",
+                  "stop",
+                  "start",
+                  "help",
+                  "other"
+                ]
               },
               {
                 "type": "null"
@@ -212809,6 +215817,71 @@
           "needs_attention": {
             "type": "boolean",
             "title": "Needs Attention"
+          },
+          "action_taken": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "appointment_confirmed",
+                  "appointment_cancelled",
+                  "added_to_call_list",
+                  "opted_out",
+                  "opted_in",
+                  "none"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Taken",
+            "description": "SMS-AUTO-2: what was done with the reply. NULL = nothing yet (show the manual actions); 'none' = reviewed, deliberately no action."
+          },
+          "action_taken_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Taken At"
+          },
+          "action_taken_by": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Taken By"
+          },
+          "action_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Error"
+          },
+          "action_appointment_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Appointment Id"
           },
           "candidate_patient_ids": {
             "anyOf": [
@@ -212872,6 +215945,17 @@
             "type": "string",
             "format": "date-time",
             "title": "Created At"
+          },
+          "action_taken_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Taken By Name"
           },
           "patient_first_name": {
             "anyOf": [
@@ -213200,7 +216284,15 @@
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 20
+                "enum": [
+                  "confirm",
+                  "reschedule",
+                  "cancel",
+                  "stop",
+                  "start",
+                  "help",
+                  "other"
+                ]
               },
               {
                 "type": "null"
@@ -213218,6 +216310,60 @@
               }
             ],
             "title": "Needs Attention"
+          },
+          "action_taken": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "appointment_confirmed",
+                  "appointment_cancelled",
+                  "added_to_call_list",
+                  "opted_out",
+                  "opted_in",
+                  "none"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Taken"
+          },
+          "action_taken_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Taken At"
+          },
+          "action_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Error"
+          },
+          "action_appointment_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 50
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Appointment Id"
           },
           "candidate_patient_ids": {
             "anyOf": [
@@ -213241,7 +216387,8 @@
           }
         },
         "type": "object",
-        "title": "SmsMessageUpdate"
+        "title": "SmsMessageUpdate",
+        "description": "SMS-AUTO-2: staff (or the FE stopgap) record what was done with a reply\nby PATCHing ``action_taken`` (+ optional ``action_taken_at`` /\n``action_appointment_id``); the server stamps ``action_taken_by`` and, unless\n``needs_attention`` is sent, takes the reply out of the attention queue."
       },
       "SmsMetadata": {
         "properties": {
@@ -213272,6 +216419,37 @@
             },
             "type": "array",
             "title": "Reply Intents"
+          },
+          "reply_intent_aliases": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Reply Intent Aliases"
+          },
+          "actions_taken": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Actions Taken"
+          },
+          "reply_keywords": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Reply Keywords"
+          },
+          "reply_keyword_match": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Reply Keyword Match"
           },
           "directions": {
             "items": {
@@ -213327,6 +216505,10 @@
           "sendable_message_types",
           "send_statuses",
           "reply_intents",
+          "reply_intent_aliases",
+          "actions_taken",
+          "reply_keywords",
+          "reply_keyword_match",
           "directions",
           "merge_fields",
           "max_body_length",
@@ -213651,6 +216833,188 @@
           "source"
         ],
         "title": "SmsSenderResolution"
+      },
+      "SmsStatusSweepResult": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "description": "ok | not_configured | rate_limited"
+          },
+          "checked": {
+            "type": "integer",
+            "title": "Checked",
+            "default": 0
+          },
+          "updated": {
+            "type": "integer",
+            "title": "Updated",
+            "default": 0
+          },
+          "errors": {
+            "type": "integer",
+            "title": "Errors",
+            "default": 0
+          },
+          "retry_after": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry After"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "SmsStatusSweepResult"
+      },
+      "SmsSubscriptionEnsureResult": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "description": "not_configured | no_webhook_url | current | renewed | created | in_progress | error"
+          },
+          "subscription_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subscription Id"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "SmsSubscriptionEnsureResult"
+      },
+      "SmsSubscriptionHealth": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "description": "not_configured | no_webhook_url | missing | outdated | expired | error | active"
+          },
+          "subscription_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subscription Id"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "last_renewed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Renewed At"
+          },
+          "last_event_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Event At",
+            "description": "Last authenticated webhook delivery"
+          },
+          "event_filters": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Event Filters"
+          },
+          "verification_token": {
+            "type": "boolean",
+            "title": "Verification Token",
+            "description": "A per-delivery verification token is registered"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "verification_token"
+        ],
+        "title": "SmsSubscriptionHealth",
+        "description": "The RingCentral webhook subscription that delivers replies and\nstatus changes (RC-BE-2)."
       },
       "SmsTemplateCreate": {
         "properties": {
@@ -221691,90 +225055,6 @@
         ],
         "title": "PaymentAllocationRead"
       },
-      "app__schemas__medical_history__MedicalAlertIn": {
-        "properties": {
-          "alert_code": {
-            "type": "string",
-            "title": "Alert Code"
-          },
-          "alert_label": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Alert Label"
-          },
-          "section": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Section"
-          },
-          "response": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "yes",
-                  "no",
-                  "unknown"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Response"
-          },
-          "comments": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Comments"
-          },
-          "is_flash_alert": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Is Flash Alert"
-          },
-          "blocks_charges": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Blocks Charges"
-          }
-        },
-        "type": "object",
-        "required": [
-          "alert_code"
-        ],
-        "title": "MedicalAlertIn"
-      },
       "app__schemas__messaging__PageMeta": {
         "properties": {
           "page": {
@@ -221820,6 +225100,89 @@
           "name"
         ],
         "title": "FeeScheduleOption"
+      },
+      "app__schemas__patient_intake__MedicalAlertIn": {
+        "properties": {
+          "alert_code": {
+            "type": "string",
+            "maxLength": 100,
+            "title": "Alert Code"
+          },
+          "alert_label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alert Label"
+          },
+          "section": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section"
+          },
+          "response": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Response"
+          },
+          "comments": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comments"
+          },
+          "is_flash_alert": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Flash Alert"
+          },
+          "blocks_charges": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocks Charges"
+          }
+        },
+        "type": "object",
+        "required": [
+          "alert_code"
+        ],
+        "title": "MedicalAlertIn",
+        "description": "One alert answer on the composite. Same vocabulary as the generic\nresource (``yes|no|unknown``, MH-5) \u2014 case-folded rather than a strict\n``Literal`` so a ``\"Yes\"`` from a form does not 422 the whole registration."
       }
     },
     "securitySchemes": {

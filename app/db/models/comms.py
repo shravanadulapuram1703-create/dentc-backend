@@ -80,6 +80,21 @@ class SmsMessage(Base, IntPKMixin, CreatedAtMixin):
     # stop|start|help|other) and whether staff still need to look at it.
     reply_intent: Mapped[str | None] = mapped_column(String(20))
     needs_attention: Mapped[bool] = mapped_column(Boolean, default=False)
+    # SMS-AUTO-2: what was done with the reply — by the webhook (action_taken_by
+    # NULL) or recorded by staff / the FE stopgap via PATCH (action_taken_by =
+    # the user). NULL action_taken = nothing done yet (the manual buttons stay);
+    # ``none`` = a human reviewed it and decided no action. action_error says
+    # why an automatic action was skipped or failed. action_appointment_id is
+    # the appointment acted on — the row's own appointment_id, or the
+    # SMS-AUTO-3 fallback (the outbound row's appointment_id is never
+    # rewritten, it means "the text was about").
+    action_taken: Mapped[str | None] = mapped_column(String(30), index=True)
+    action_taken_at: Mapped[datetime | None]
+    action_taken_by: Mapped[int | None] = mapped_column(Integer, ForeignKey("users.id"))
+    action_error: Mapped[str | None] = mapped_column(Text)
+    action_appointment_id: Mapped[str | None] = mapped_column(
+        String(50), ForeignKey("appointments.id"), index=True
+    )
     # SMS-2 step 1: several patients (a family) shared the inbound number and none
     # had a recent text from this office — the row is unmatched, but staff can
     # still see who it might be.
@@ -96,13 +111,12 @@ class SmsMessage(Base, IntPKMixin, CreatedAtMixin):
 
 class RingCentralSubscription(Base, IntPKMixin, CreatedAtMixin):
     """The platform's single active RingCentral Subscription for SMS-2
-    webhook delivery (message-store events). Platform-wide, not
-    tenant-scoped — one RingCentral account (RC_* settings) serves the
-    whole platform, same as Twilio's own account-level settings did.
-    Expected to hold exactly one row; ``sms_service.ensure_subscription``
-    renews it in place (keeping ``subscription_id``) rather than replacing
-    it, since RingCentral subscriptions expire (max 7 days, confirmed live)
-    and must be proactively renewed before that."""
+    webhook delivery (instant-SMS + message-store events). Platform-wide,
+    not tenant-scoped — one RingCentral account (RC_* settings) serves the
+    whole platform. Expected to hold exactly one row;
+    ``sms_service.ensure_subscription`` renews it in place, and re-creates it
+    when the URL, the event filters or the verification token change
+    (RC-BE-1/3) — those can't be changed on a live subscription."""
 
     __tablename__ = "ringcentral_sms_subscriptions"
 
@@ -110,6 +124,14 @@ class RingCentralSubscription(Base, IntPKMixin, CreatedAtMixin):
     webhook_url: Mapped[str] = mapped_column(String(500))
     expires_at: Mapped[datetime]
     last_renewed_at: Mapped[datetime | None]
+    #: The eventFilters this subscription was created with (RC-BE-1).
+    event_filters: Mapped[list | None] = mapped_column(JSON)
+    #: SHA-256 of the registered verificationToken (never the token itself).
+    verification_token_digest: Mapped[str | None] = mapped_column(String(64))
+    #: Last authenticated webhook delivery — the "is anything arriving?" signal (RC-BE-2).
+    last_event_at: Mapped[datetime | None]
+    #: Last create/renew failure, cleared on success.
+    last_error: Mapped[str | None] = mapped_column(String(500))
 
 
 class SmsTemplate(Base, IntPKMixin, TimestampMixin):

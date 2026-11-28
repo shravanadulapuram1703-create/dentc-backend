@@ -1323,14 +1323,18 @@ _COMMS = [
         sortable_fields=("created_at", "id", "sent_at", "delivered_on", "reply_received_on"),
         filter_fields=("patient_id", "appointment_id", "message_type", "is_read", "office_id",
                        "direction", "send_status", "needs_attention", "reply_intent",
-                       "template_id", "twilio_sid", "client_id"),
-        range_fields=("sent_at", "reply_received_on"),
+                       "template_id", "twilio_sid", "client_id",
+                       # SMS-AUTO-2/7: "patient declined" inbox =
+                       # ?action_taken=appointment_cancelled&office_id=…
+                       "action_taken", "action_appointment_id"),
+        range_fields=("sent_at", "reply_received_on", "action_taken_at"),
         extra_filters=(
             ("date_from", _date),
             ("date_to", _date),
             ("unmatched", bool),
             ("has_reply", bool),
             ("unread_replies", bool),
+            ("has_action", bool),
         ),
         soft_delete_field=None,
         default_sort="created_at",

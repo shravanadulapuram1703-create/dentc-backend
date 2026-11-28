@@ -1363,6 +1363,20 @@ Restorative Chart · Treatment Plan; PROC-INT-1…9 of
   after an outage; `scripts/run_sms_reminders.py` is the cron entry. **SMS-10**
   `scripts/purge_sms_messages.py` blanks bodies, keeps rows. **EMAIL-1** mirrors the whole
   shape over SendGrid ([app/services/email_service.py](app/services/email_service.py)).
+- **SMS-AUTO-1…7** (§5 of the same report; Alembic `90d37c66c456`, **not applied**). A NO
+  reply now **cancels** a still-upcoming, live appointment through
+  `scheduler_service.apply_status` (the Cancel button's non-committing core, so plan items
+  release), gated by `account_communications.sms_auto_cancel_on_no` (default on) with
+  `offices.sms_auto_cancel_on_no` override. `sms_messages.action_taken/_at/_by/_error/
+  action_appointment_id` record the outcome: **NULL = nothing done** (manual buttons stay,
+  `action_error` says why it was skipped), `none` = a human reviewed it; staff record via
+  PATCH (server stamps `_by`). A reply to a text without an appointment acts on the
+  patient's **single** upcoming appointment within `SMS_REPLY_FALLBACK_DAYS`. Keywords
+  adopted from the FE (`ok`/`okay`, `d`/`decline`), published with match rules on
+  `/sms/gateway`; a bare `CANCEL` is `stop` (carrier opt-out), never an appointment cancel.
+  `reply_intent`/`action_taken` are Literals. `sms.action` WS event. **Appointment status is
+  canonical Title Case on every write** ([app/services/appointment_status.py](app/services/appointment_status.py);
+  unknown stored as written) and `?status=` is case-blind.
 
 **Topaz signature capture** (one shared FE `SignatureCapture` component → Medical
 History, Progress Notes, Letters consents, Security → Users; SIG-1…10 of

@@ -57,9 +57,64 @@ async def lifespan(_: FastAPI):
                 "AppointNow: Redis unavailable — the public intake rate limit is "
                 "enforced per worker only, and booking push events stay in-process"
             )
+    if settings.REPORTS_ENGINE_ENABLED:
+        _check_report_engine()
+    _start_ringcentral_subscription_check()
     yield
     await messaging_events.stop_fanout()
     logger.info("Shutting down %s", settings.APP_NAME)
+
+
+def _start_ringcentral_subscription_check() -> None:
+    """RC-BE-2: create/renew the RingCentral SMS webhook subscription on
+    start-up, in a daemon thread so a slow or unreachable RingCentral never
+    delays the app becoming ready. No-op unless RingCentral is configured and
+    PUBLIC_API_BASE_URL is set; ``POST /sms/maintenance/run`` (hourly cron)
+    keeps it alive afterwards."""
+    from app.integrations import ringcentral_client  # noqa: PLC0415
+
+    if not (settings.RC_ENSURE_SUBSCRIPTION_ON_STARTUP and ringcentral_client.is_configured()
+            and settings.PUBLIC_API_BASE_URL):
+        return
+
+    def _run() -> None:
+        from app.db.session import SessionLocal  # noqa: PLC0415
+        from app.services import sms_service  # noqa: PLC0415
+
+        try:
+            with SessionLocal() as db:
+                result = sms_service.ensure_subscription(db)
+            logger.info("RingCentral SMS subscription on start-up: %s", result.get("status"))
+        except Exception:  # noqa: BLE001 — never take the app down over this
+            logger.warning("RingCentral SMS subscription check failed on start-up", exc_info=True)
+
+    import threading  # noqa: PLC0415
+
+    threading.Thread(target=_run, name="rc-subscription-ensure", daemon=True).start()
+
+
+def _check_report_engine() -> None:
+    """ENG-05 / SEC-03 start-up checks (engine on only).
+
+    Loading the definitions raises on a malformed definition, so a broken registry
+    fails the deploy rather than the first request. A registry right code that is
+    not an active catalog row is logged (fatal once catalog revision 2, SEC-01,
+    has been applied everywhere).
+    """
+    from app.db.session import SessionLocal  # noqa: PLC0415
+    from app.reports import registry, rights  # noqa: PLC0415
+
+    registry.load_definitions()
+    try:
+        with SessionLocal() as db:
+            missing = rights.missing_catalog_codes(db)
+    except Exception:  # noqa: BLE001 — a DB outage must not stop start-up here
+        logger.warning("Reports engine: could not check the rights catalog", exc_info=True)
+        return
+    if missing:
+        logger.error(
+            "Reports engine: right codes missing from the active catalog: %s", ", ".join(missing)
+        )
 
 
 def create_app() -> FastAPI:

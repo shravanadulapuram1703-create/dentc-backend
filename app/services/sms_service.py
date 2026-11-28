@@ -83,7 +83,18 @@ MESSAGE_TYPES = (
 SENDABLE_TYPES = ("manual", "appointment_reminder", "appointment_confirmation",
                   "recall", "balance", "other")
 SEND_STATUSES = ringcentral_client.SEND_STATUSES
+#: SMS-AUTO-4: the stored vocabulary — stable, published as a Literal on the
+#: schema. ``cancel`` is the patient's *decline* (NO); ``stop``/``start`` are the
+#: carrier opt-out / opt-in keywords.
 REPLY_INTENTS = ("confirm", "reschedule", "cancel", "stop", "start", "help", "other")
+#: The SMS-3 documented spellings, accepted on write and folded onto the above.
+REPLY_INTENT_ALIASES = {"decline": "cancel", "opt_out": "stop", "opt_in": "start"}
+#: SMS-AUTO-2: what was done with a reply. NULL = nothing yet (the manual action
+#: buttons stay); ``none`` = reviewed by a human, deliberately no action.
+ACTIONS_TAKEN = ("appointment_confirmed", "appointment_cancelled", "added_to_call_list",
+                 "opted_out", "opted_in", "none")
+#: The reason written on an SMS-AUTO-1 cancellation.
+DECLINE_CANCELLATION_REASON = "Patient declined via SMS"
 DIRECTIONS = ("outbound", "inbound")
 MAX_BODY_LENGTH = 1600
 
@@ -107,12 +118,45 @@ DEFAULT_REMINDER_LEAD_HOURS = [48, 2]
 # provider honors, Twilio and RingCentral alike — not provider-specific) —
 # matched on the *whole* trimmed body, case-insensitively.
 STOP_KEYWORDS = frozenset({"stop", "stopall", "unsubscribe", "cancel", "end", "quit"})
-START_KEYWORDS = frozenset({"start", "unstop"})
+# RingCentral re-subscribes the sender on START / RESUME / SUBSCRIBE /
+# CONTINUE / UNSTOP (guide: messaging/sms/high-volume/opt-out) — mirror the
+# whole list so patients.no_auto_sms matches what the carrier does.
+START_KEYWORDS = frozenset({"start", "unstop", "resume", "subscribe", "continue"})
 HELP_KEYWORDS = frozenset({"help", "info"})
-# SMS-2 step 3: reply intent on a text that answers an appointment message.
-_CONFIRM_RE = re.compile(r"^(yes|y|confirm|confirmed|c)\b")
-_RESCHEDULE_RE = re.compile(r"^(reschedule|r)\b")
-_CANCEL_RE = re.compile(r"^(cancel|no|n)\b")
+# SMS-2 step 3 / SMS-AUTO-5: reply intent on a text that answers an
+# appointment message, matched on the *first word* — the frontend's
+# ``REPLY_KEYWORDS`` (smsModel.ts), served from GET /sms/gateway so both sides
+# classify identically. CANCEL is deliberately not a decline word: on its own
+# it is a carrier opt-out (above), and templates say "NO to decline".
+CONFIRM_KEYWORDS = frozenset({"yes", "y", "c", "confirm", "confirmed", "ok", "okay"})
+DECLINE_KEYWORDS = frozenset({"no", "n", "d", "decline", "declined"})
+RESCHEDULE_KEYWORDS = frozenset({"reschedule", "r"})
+
+#: Published keyword table (intent -> words) + how each list is matched.
+#: Opt-out/opt-in/help are whole-body (the carrier's rule: "Stop by Tuesday?"
+#: is not an opt-out); the appointment answers are first-word.
+REPLY_KEYWORDS: dict[str, list[str]] = {
+    "confirm": sorted(CONFIRM_KEYWORDS),
+    "cancel": sorted(DECLINE_KEYWORDS),
+    "reschedule": sorted(RESCHEDULE_KEYWORDS),
+    "stop": sorted(STOP_KEYWORDS),
+    "start": sorted(START_KEYWORDS),
+    "help": sorted(HELP_KEYWORDS),
+}
+REPLY_KEYWORD_MATCH: dict[str, str] = {
+    "confirm": "first_word", "cancel": "first_word", "reschedule": "first_word",
+    "stop": "whole_body", "start": "whole_body", "help": "whole_body",
+}
+
+
+def canonical_reply_intent(value: str | None) -> str | None:
+    """Fold a documented alias (decline / opt_out / opt_in) onto the stored
+    vocabulary; None stays None; anything else comes back lower-cased for the
+    caller to validate."""
+    if value is None:
+        return None
+    v = str(value).strip().lower()
+    return REPLY_INTENT_ALIASES.get(v, v) or None
 
 
 def _now() -> datetime:
@@ -331,7 +375,8 @@ def resolve_sender(db: Session, tenant_id: int, office_id: int | None) -> dict[s
         from_phone = normalize_e164(comm.sms_from_phone) or comm.sms_from_phone
         source = "tenant_default"
     if from_phone is None and settings.RC_DEFAULT_FROM:
-        from_phone = settings.RC_DEFAULT_FROM
+        # Env values are hand-typed ("+1412364-6523"); RingCentral wants E.164.
+        from_phone = normalize_e164(settings.RC_DEFAULT_FROM) or settings.RC_DEFAULT_FROM
         source = "platform_default"
     return {"from_phone": from_phone, "messaging_service_sid": None, "source": source}
 
@@ -365,6 +410,16 @@ def gateway_status(db: Session | None = None, tenant_id: int | None = None) -> d
         "messaging_service_configured": False,
         "quiet_hours": None,
         "reminders_enabled": None,
+        "provider": "ringcentral",
+        "subscription": subscription_health(db) if db is not None else None,
+        # SMS-AUTO-5: the classifier's keyword table, so the client can match
+        # replies exactly as the webhook does.
+        "reply_keywords": {k: list(v) for k, v in REPLY_KEYWORDS.items()},
+        "reply_keyword_match": dict(REPLY_KEYWORD_MATCH),
+        "reply_fallback_days": settings.SMS_REPLY_FALLBACK_DAYS,
+        # SMS-AUTO-1: tenant default + per-office overrides.
+        "auto_cancel_on_no": None,
+        "auto_cancel_on_no_offices": {},
     }
     if db is not None and tenant_id is not None:
         comm = _comm_settings(db, tenant_id)
@@ -377,6 +432,12 @@ def gateway_status(db: Session | None = None, tenant_id: int | None = None) -> d
         else:
             out["quiet_hours"] = {"start_hour": 8, "end_hour": 21}
             out["reminders_enabled"] = False
+        out["auto_cancel_on_no"] = auto_cancel_on_no(db, tenant_id, None)
+        overrides = db.execute(
+            select(Office.id, Office.sms_auto_cancel_on_no)
+            .where(Office.tenant_id == tenant_id, Office.sms_auto_cancel_on_no.isnot(None))
+        ).all()
+        out["auto_cancel_on_no_offices"] = {str(oid): bool(v) for oid, v in overrides}
     return out
 
 
@@ -387,22 +448,80 @@ def _parse_rc_datetime(value: str) -> datetime:
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
-def ensure_subscription(db: Session) -> dict[str, Any]:
-    """Create or renew the platform's single RingCentral SMS-2 webhook
-    Subscription. Call this from the same scheduler that runs the SMS-9
-    reminders job (e.g. once an hour) — RingCentral subscriptions expire
-    (confirmed live max 7 days) and are not renewed automatically.
+def _subscription_row(db: Session) -> RingCentralSubscription | None:
+    return db.execute(
+        select(RingCentralSubscription).order_by(RingCentralSubscription.id.desc())
+    ).scalars().first()
 
-    No-op when RingCentral isn't configured, when no public webhook URL can
-    be built (PUBLIC_API_BASE_URL unset — same local-dev gate the old
-    Twilio status-callback URL had), or when the existing subscription still
-    has more than RC_SUBSCRIPTION_RENEW_BEFORE_SECONDS left on it.
 
-    NOT yet verified against a real renewal (needs a reachable webhook URL
-    — see ringcentral_client.renew_subscription's own note); the *create*
-    request shape is confirmed live (gets RingCentral's real "WebHook is not
-    reachable" error, not a format error, against a fake URL).
-    """
+def _subscription_matches(row: RingCentralSubscription, url: str) -> bool:
+    """Same URL, same filters, same verification token → renewable in place.
+    Anything else can't be changed on a live subscription (RC-BE-1/3)."""
+    return (
+        row.webhook_url == url
+        and list(row.event_filters or []) == list(ringcentral_client.SMS_EVENT_FILTERS)
+        and row.verification_token_digest
+        == ringcentral_client.token_digest(ringcentral_client.webhook_verification_token())
+    )
+
+
+def subscription_health(db: Session) -> dict[str, Any]:
+    """What ``GET /sms/gateway`` reports about webhook delivery (RC-BE-2).
+
+    ``status``: ``not_configured`` | ``no_webhook_url`` | ``missing`` (never
+    created) | ``outdated`` (old URL / filters / token — the next ensure
+    re-creates it) | ``expired`` | ``error`` (the last create/renew failed) |
+    ``active``."""
+    row = _subscription_row(db)
+    url = _webhook_url()
+    if not ringcentral_client.is_configured():
+        status = "not_configured"
+    elif not url:
+        status = "no_webhook_url"
+    elif row is None:
+        status = "missing"
+    elif row.last_error:
+        status = "error"
+    elif not _subscription_matches(row, url):
+        status = "outdated"
+    elif row.expires_at <= _now():
+        status = "expired"
+    else:
+        status = "active"
+    return {
+        "status": status,
+        "subscription_id": row.subscription_id if row else None,
+        "expires_at": row.expires_at if row else None,
+        "last_renewed_at": row.last_renewed_at if row else None,
+        "last_event_at": row.last_event_at if row else None,
+        "event_filters": list(row.event_filters or []) if row else [],
+        "verification_token": bool(ringcentral_client.webhook_verification_token()),
+        "last_error": row.last_error if row else None,
+    }
+
+
+_ENSURE_LOCK_KEY = "rc:subscription:ensure"
+
+
+def ensure_subscription(db: Session, *, force: bool = False) -> dict[str, Any]:
+    """Create, renew or re-create the platform's RingCentral webhook
+    subscription (SMS-2 / RC-BE-1/2/3). Safe to call often — a no-op while
+    the subscription is current. Called at app start-up (background thread),
+    by ``POST /sms/maintenance/run`` (the cron entry point — schedule it
+    hourly) and on demand from ``POST /sms/subscription/ensure``.
+
+    * not configured / no ``PUBLIC_API_BASE_URL`` → no-op status;
+    * same URL + filters + verification token and more than
+      ``RC_SUBSCRIPTION_RENEW_BEFORE_SECONDS`` left → ``current``;
+    * same config, close to expiry → ``renewed`` (``POST …/renew``; a
+      subscription RingCentral no longer has is re-created);
+    * anything changed — e.g. the pre-RC-BE-1 message-store-only filter, a
+      new URL or a rotated verification token → the old one is deleted and a
+      new one ``created``;
+    * ``force`` → always re-create.
+
+    A Redis NX lock stops several instances starting at once from each
+    creating a subscription."""
     if not ringcentral_client.is_configured():
         return {"status": "not_configured"}
     url = _webhook_url()
@@ -410,46 +529,78 @@ def ensure_subscription(db: Session) -> dict[str, Any]:
         return {"status": "no_webhook_url"}
 
     now = _now()
+    row = _subscription_row(db)
+    matches = row is not None and _subscription_matches(row, url)
     renew_cutoff = now + timedelta(seconds=settings.RC_SUBSCRIPTION_RENEW_BEFORE_SECONDS)
-    row = db.execute(select(RingCentralSubscription)).scalars().first()
-    if row is not None and row.webhook_url == url and row.expires_at > renew_cutoff:
-        return {
-            "status": "current",
-            "subscription_id": row.subscription_id,
-            "expires_at": row.expires_at.isoformat(),
-        }
+    if not force and matches and row.expires_at > renew_cutoff and not row.last_error:
+        return {"status": "current", "subscription_id": row.subscription_id,
+                "expires_at": row.expires_at.isoformat()}
 
+    if redis_store.cache_set_if_absent(_ENSURE_LOCK_KEY, "1", 60) is False:
+        return {"status": "in_progress"}
     try:
-        if row is not None and row.webhook_url == url:
-            result = ringcentral_client.renew_subscription(row.subscription_id)
-            action = "renewed"
-        else:
-            result = ringcentral_client.create_subscription(webhook_url=url)
-            action = "created"
-    except RingCentralError as exc:
-        logger.error("RingCentral subscription %s failed: %s",
-                     "renew" if row is not None else "create", exc.message)
-        return {"status": "error", "message": exc.message, "error_code": exc.error_code}
+        token = ringcentral_client.webhook_verification_token()
+        result: dict[str, Any] | None = None
+        action = "renewed"
+        try:
+            if matches and not force:
+                result = ringcentral_client.renew_subscription(row.subscription_id)
+            if result is None:
+                if row is not None and row.subscription_id:
+                    try:
+                        ringcentral_client.delete_subscription(row.subscription_id)
+                    except RingCentralError as exc:
+                        logger.warning("Could not delete old RingCentral subscription %s: %s",
+                                       row.subscription_id, exc.message)
+                result = ringcentral_client.create_subscription(
+                    webhook_url=url, event_filters=ringcentral_client.SMS_EVENT_FILTERS,
+                    verification_token=token,
+                )
+                action = "created"
+        except RingCentralError as exc:
+            logger.error("RingCentral subscription ensure failed: %s (%s)",
+                         exc.message, exc.error_code)
+            if row is not None:
+                row.last_error = f"{exc.error_code or 'error'}: {exc.message}"[:500]
+                db.commit()
+            return {"status": "error", "message": exc.message, "error_code": exc.error_code}
 
-    expiration = result.get("expirationTime")
-    expires_at = (
-        _parse_rc_datetime(expiration) if expiration
-        else now + timedelta(seconds=settings.RC_SUBSCRIPTION_EXPIRES_IN_SECONDS)
-    )
-    subscription_id = str(result.get("id") or (row.subscription_id if row else ""))
-    if row is None:
-        row = RingCentralSubscription(
-            subscription_id=subscription_id, webhook_url=url,
-            expires_at=expires_at, last_renewed_at=now,
+        expiration = result.get("expirationTime")
+        expires_at = (
+            _parse_rc_datetime(expiration).astimezone(UTC).replace(tzinfo=None) if expiration
+            else now + timedelta(seconds=settings.RC_SUBSCRIPTION_EXPIRES_IN_SECONDS)
         )
-        db.add(row)
-    else:
+        subscription_id = str(result.get("id") or (row.subscription_id if row else ""))
+        if row is None:
+            row = RingCentralSubscription(subscription_id=subscription_id, webhook_url=url,
+                                          expires_at=expires_at)
+            db.add(row)
         row.subscription_id = subscription_id
         row.webhook_url = url
         row.expires_at = expires_at
         row.last_renewed_at = now
-    db.commit()
-    return {"status": action, "subscription_id": subscription_id, "expires_at": expires_at.isoformat()}
+        row.event_filters = list(ringcentral_client.SMS_EVENT_FILTERS)
+        row.verification_token_digest = ringcentral_client.token_digest(token)
+        row.last_error = None
+        db.commit()
+        return {"status": action, "subscription_id": subscription_id,
+                "expires_at": expires_at.isoformat()}
+    finally:
+        redis_store.cache_delete(_ENSURE_LOCK_KEY)
+
+
+def record_webhook_event(db: Session) -> None:
+    """Stamp ``last_event_at`` on an authenticated delivery (RC-BE-2 health)."""
+    row = _subscription_row(db)
+    if row is not None:
+        row.last_event_at = _now()
+        db.commit()
+
+
+def run_maintenance(db: Session) -> dict[str, Any]:
+    """The cron entry point (``POST /sms/maintenance/run``): keep the
+    subscription alive, then read back outbound statuses still pending."""
+    return {"subscription": ensure_subscription(db), "status_sweep": sweep_pending_statuses(db)}
 
 
 # ── SMS-8: compliance guards ─────────────────────────────────────────────────
@@ -634,8 +785,9 @@ def _dispatch(db: Session, row: SmsMessage, sender: dict[str, Any]) -> SmsMessag
             details={"code": exc.error_code, "message": exc.message, "sms_message": row_dict(row)},
         ) from exc
     row.twilio_sid = str(result["id"]) if result.get("id") is not None else None
-    row.send_status = (result.get("status") or "queued").lower()
-    row.segments = result.get("num_segments")
+    row.send_status = ringcentral_client.canonical_status(result.get("status")) or "queued"
+    if result.get("num_segments") is not None:
+        row.segments = result.get("num_segments")
     if result.get("error_code") is not None:
         row.error_code = str(result["error_code"])[:20]
         row.error_message = result.get("error_message")
@@ -726,25 +878,166 @@ def _find_reply_target(
 
 
 def classify_reply(body: str, *, answers_appointment: bool) -> tuple[str | None, bool]:
-    """``(reply_intent, needs_attention)`` for an inbound body."""
+    """``(reply_intent, needs_attention)`` for an inbound body.
+
+    ``needs_attention`` is the classification's own view; the action step
+    (:func:`_apply_reply_action`) clears it when an automatic action resolved
+    the reply and keeps it when the action was skipped.
+    """
     text = (body or "").strip().lower()
     if not text:
         return None, False
     word = re.sub(r"[^a-z]", "", text)
-    if word in STOP_KEYWORDS and not (answers_appointment and _CANCEL_RE.match(text)):
-        return "stop", False
+    if word in STOP_KEYWORDS:
+        # A bare CANCEL answering an appointment text is still a carrier
+        # opt-out (the number is blocked whatever we record), so the opt-out is
+        # recorded and flagged: the patient may have meant the appointment.
+        return "stop", bool(answers_appointment and word == "cancel")
     if word in START_KEYWORDS:
         return "start", False
     if word in HELP_KEYWORDS:
         return "help", False
     if answers_appointment:
-        if _CONFIRM_RE.match(text):
+        tokens = re.sub(r"[^a-z]", " ", text).split()
+        first = tokens[0] if tokens else ""
+        if first in CONFIRM_KEYWORDS:
             return "confirm", False
-        if _RESCHEDULE_RE.match(text):
-            return "reschedule", True
-        if _CANCEL_RE.match(text):
+        if first in DECLINE_KEYWORDS:
             return "cancel", True
+        if first in RESCHEDULE_KEYWORDS:
+            return "reschedule", True
     return "other", True
+
+
+# -- SMS-AUTO-1/2/3: acting on the reply ---------------------------------------
+_ENDED_STATUS_KEYS = frozenset({"cancelled", "canceled", "missed", "no show", "checked out",
+                                "completed", "complete"})
+
+
+def _appt_is_live(appt: Appointment) -> bool:
+    from app.services.appointment_status import status_key
+
+    if appt.is_archived or appt.is_cancelled or appt.is_missed:
+        return False
+    return status_key(appt.status) not in _ENDED_STATUS_KEYS
+
+
+def _appt_start_utc(db: Session, appt: Appointment) -> datetime:
+    """The appointment's start as naive UTC (its office's wall clock)."""
+    office = db.get(Office, appt.office_id) if appt.office_id is not None else None
+    tz = office_tz(getattr(office, "timezone", None))
+    local = datetime.combine(appt.date, appt.start_time or time(hour=0), tzinfo=tz)
+    return local.astimezone(UTC).replace(tzinfo=None)
+
+
+def _appt_is_upcoming(db: Session, appt: Appointment, now: datetime) -> bool:
+    return _appt_is_live(appt) and _appt_start_utc(db, appt) > now
+
+
+def _fallback_appointment(
+    db: Session, tenant_id: int, patient_id: int | None, now: datetime,
+) -> Appointment | None:
+    """SMS-AUTO-3: the patient's **single** live appointment starting within
+    ``SMS_REPLY_FALLBACK_DAYS``. Zero or several -> None (never a guess)."""
+    days = settings.SMS_REPLY_FALLBACK_DAYS
+    if patient_id is None or not days or days <= 0:
+        return None
+    lo, hi = (now - timedelta(days=1)).date(), (now + timedelta(days=days + 1)).date()
+    rows = db.execute(
+        select(Appointment)
+        .join(Office, Office.id == Appointment.office_id)
+        .where(Appointment.patient_id == patient_id, Office.tenant_id == tenant_id,
+               Appointment.is_archived.isnot(True), Appointment.is_cancelled.isnot(True),
+               Appointment.date >= lo, Appointment.date <= hi)
+    ).scalars().all()
+    horizon = now + timedelta(days=days)
+    hits = [a for a in rows if _appt_is_live(a) and now < _appt_start_utc(db, a) <= horizon]
+    return hits[0] if len(hits) == 1 else None
+
+
+def auto_cancel_on_no(db: Session, tenant_id: int, office_id: int | None) -> bool:
+    """Office override -> tenant setting -> platform default (SMS-AUTO-1)."""
+    if office_id is not None:
+        office = db.get(Office, office_id)
+        if office is not None and office.sms_auto_cancel_on_no is not None:
+            return bool(office.sms_auto_cancel_on_no)
+    comm = _comm_settings(db, tenant_id)
+    if comm is not None and comm.sms_auto_cancel_on_no is not None:
+        return bool(comm.sms_auto_cancel_on_no)
+    return bool(settings.SMS_AUTO_CANCEL_ON_NO)
+
+
+def _record_action(row: SmsMessage, action: str | None, now: datetime, *,
+                   error: str | None = None, appointment_id: str | None = None) -> None:
+    row.action_taken = action
+    row.action_taken_at = now if action else None
+    row.action_taken_by = None  # the webhook, not a user
+    row.action_error = error
+    if appointment_id is not None:
+        row.action_appointment_id = appointment_id
+
+
+def _apply_reply_action(
+    db: Session, row: SmsMessage, intent: str | None, *, appt: Appointment | None,
+    patient: Patient | None, tenant_id: int, office_id: int | None, now: datetime,
+) -> None:
+    """Carry out what the reply asked for and record it on the row
+    (SMS-AUTO-1/2). Only an action that actually happened sets
+    ``action_taken``; a skipped one leaves it NULL, says why in
+    ``action_error`` and keeps ``needs_attention`` so a human picks it up."""
+    from app.services import scheduler_service
+    from app.services.appointment_status import status_key
+
+    appt_id = appt.id if appt is not None else None
+    if intent in ("stop", "start"):
+        if patient is not None:
+            _record_action(row, "opted_out" if intent == "stop" else "opted_in", now)
+        else:
+            _record_action(row, None, now, error="No patient matched this number")
+        return
+    if intent not in ("confirm", "cancel", "reschedule") or appt is None:
+        _record_action(row, None, now)
+        return
+    if not _appt_is_live(appt):
+        _record_action(row, None, now, appointment_id=appt_id,
+                       error=f"Appointment is no longer active (status {appt.status or 'unknown'})")
+        row.needs_attention = True
+        return
+
+    if intent == "confirm":
+        if status_key(appt.status) == "confirmed" and appt.confirmed_on is not None:
+            _record_action(row, None, now, appointment_id=appt_id,
+                           error="Appointment was already confirmed")
+            row.needs_attention = False
+            return
+        scheduler_service.apply_status(db, appt, "Confirmed")
+        _record_action(row, "appointment_confirmed", now, appointment_id=appt_id)
+        row.needs_attention = False
+        return
+
+    if intent == "reschedule":
+        appt.add_to_call_list = True
+        appt.updated_at = now
+        _record_action(row, "added_to_call_list", now, appointment_id=appt_id)
+        row.needs_attention = True  # a human still has to call and rebook
+        return
+
+    # intent == "cancel": the patient texted NO.
+    if not auto_cancel_on_no(db, tenant_id, appt.office_id if appt.office_id is not None else office_id):
+        _record_action(row, None, now, appointment_id=appt_id)  # review-first practice
+        row.needs_attention = True
+        return
+    if not _appt_is_upcoming(db, appt, now):
+        _record_action(row, None, now, appointment_id=appt_id,
+                       error="Appointment has already started or passed; not cancelled")
+        row.needs_attention = True
+        return
+    scheduler_service.apply_status(
+        db, appt, "Cancelled", cancellation_reason=DECLINE_CANCELLATION_REASON,
+        add_to_call_list=True,
+    )
+    _record_action(row, "appointment_cancelled", now, appointment_id=appt_id)
+    row.needs_attention = False
 
 
 def _message_text(message: dict[str, Any]) -> str:
@@ -761,20 +1054,35 @@ def _message_phone(party: dict[str, Any] | None) -> str | None:
     return normalize_e164((party or {}).get("phoneNumber"))
 
 
-def route_webhook_event(db: Session, body: dict[str, Any], *, raw_body: bytes | None = None) -> None:
+def route_webhook_event(
+    db: Session, body: dict[str, Any], *, event: str | None = None, raw_body: bytes | None = None,
+) -> None:
     """Entry point for one RingCentral Subscription notification (SMS-2).
 
-    Unlike Twilio's two separate webhook URLs (inbound-message vs.
-    StatusCallback), RingCentral delivers both inbound messages and
-    outbound status changes through the *same* message-store event feed —
-    this dispatches on each message's own ``direction`` field.
+    One subscription carries two event filters (RC-BE-1,
+    ``ringcentral_client.SMS_EVENT_FILTERS``); ``event`` is the
+    notification's own ``event`` URI:
 
-    ``body`` is the notification's ``body`` field, which NOT yet confirmed
-    live (this account has no reachable webhook URL to actually trigger a
-    real delivery against) — written against RingCentral's documented
-    shape: either a single Message object, or ``{"records": [Message, ...]}``
-    for a batch. Both are handled defensively.
+    * ``…/message-store/instant?type=SMS`` — an inbound text, ``body`` is the
+      full ``InstantMessageEventBody`` (id, from, to[], subject, direction …)
+      → :func:`handle_inbound`.
+    * ``…/message-store`` — a ``MessageEventBody`` *change summary*
+      (``changes[{type, newCount, updatedCount, newMessageIds}]``, no message
+      fields). An SMS change means one of our outbound texts may have moved
+      on, so the pending ones are read back (:func:`sweep_pending_statuses`).
+      New inbound texts are not fetched here — the instant feed already
+      delivered them, and fetching too would race the duplicate check.
+
+    A body that *is* a message (has ``id``; or ``{"records": [...]}``) is
+    still routed by its ``direction`` — the shape a direct message fetch
+    returns.
     """
+    if isinstance(body.get("changes"), list) and not body.get("id"):
+        handle_message_store_change(db, body)
+        return
+    if event and "/message-store/instant" in event:
+        handle_inbound(db, body, raw_body=raw_body)
+        return
     records = body.get("records") if isinstance(body.get("records"), list) else [body]
     for message in records:
         if not isinstance(message, dict) or not message.get("id"):
@@ -823,9 +1131,15 @@ def handle_inbound(db: Session, message: dict[str, Any], *, raw_body: bytes | No
 
     patient_id, candidates = _match_patient(db, tenant_id, office_id, from_e164)
     parent = _find_reply_target(db, tenant_id, from_e164, patient_id)
-    answers_appt = bool(parent is not None and parent.appointment_id)
-    intent, needs_attention = classify_reply(body, answers_appointment=answers_appt)
     now = _now()
+    # The appointment the reply answers: the outbound text's own, else
+    # (SMS-AUTO-3) the patient's single upcoming one in the fallback window.
+    appt: Appointment | None = None
+    if parent is not None and parent.appointment_id:
+        appt = db.get(Appointment, parent.appointment_id)
+    if appt is None:
+        appt = _fallback_appointment(db, tenant_id, patient_id or (parent.patient_id if parent else None), now)
+    intent, needs_attention = classify_reply(body, answers_appointment=appt is not None)
 
     if parent is not None:
         row = parent
@@ -864,6 +1178,7 @@ def handle_inbound(db: Session, message: dict[str, Any], *, raw_body: bytes | No
 
     auto_reply: str | None = None
     patient = db.get(Patient, patient_id) if patient_id is not None else None
+    opt_row: SmsMessage | None = None
     if intent == "stop":
         if patient is not None:
             patient.no_auto_sms = True
@@ -872,38 +1187,36 @@ def handle_inbound(db: Session, message: dict[str, Any], *, raw_body: bytes | No
             row.message_type = "opt_out"
         else:
             # Keep the opt-out visible as its own row too, so staff see it.
-            db.add(SmsMessage(
+            opt_row = SmsMessage(
                 tenant_id=tenant_id, office_id=office_id, patient_id=patient_id,
                 from_phone=to_e164, direction="inbound", send_status="received",
                 reply_text=body, reply_phone=from_e164, reply_received_on=now,
                 message_type="opt_out", is_read=False, reply_intent="stop",
                 inbound_payload_hash=payload_hash, updated_at=now,
-            ))
+            )
+            db.add(opt_row)
     elif intent == "start" or (intent in (None, "other", "confirm") and _is_reoptin(body, patient)):
         if patient is not None:
             patient.no_auto_sms = False
             patient.sms_opt_in_at = now
         if parent is None:
             row.message_type = "opt_in"
+        intent = "start"
         row.reply_intent = "start"
         row.needs_attention = False
-    elif intent == "confirm" and parent is not None and parent.appointment_id:
-        appt = db.get(Appointment, parent.appointment_id)
-        if appt is not None:
-            appt.confirmed_on = now
-            appt.status = "Confirmed"
-            appt.updated_at = now
+
+    _apply_reply_action(db, row, intent, appt=appt, patient=patient,
+                        tenant_id=tenant_id, office_id=office_id, now=now)
+    if opt_row is not None:
+        _record_action(opt_row, row.action_taken, now, error=row.action_error)
+    if row.action_taken == "appointment_confirmed":
         auto_reply = settings.SMS_CONFIRMATION_AUTO_REPLY or None
-    elif intent == "reschedule" and parent is not None and parent.appointment_id:
-        appt = db.get(Appointment, parent.appointment_id)
-        if appt is not None:
-            appt.add_to_call_list = True
-            appt.updated_at = now
-    # "cancel" → needs_attention only; staff cancel, never the webhook (SMS-2 step 3).
 
     db.commit()
     db.refresh(row)
     sms_events.announce_inbound(row)
+    if row.action_taken:
+        sms_events.announce_action(row)
 
     if auto_reply and patient_id is not None:
         # Unlike Twilio's synchronous TwiML reply (embedded in the webhook
@@ -932,27 +1245,31 @@ def _is_reoptin(body: str, patient: Patient | None) -> bool:
     return re.sub(r"[^a-z]", "", (body or "").lower()) == "yes"
 
 
-# ── SMS-2: status webhook ────────────────────────────────────────────────────
-def handle_status(db: Session, message: dict[str, Any], *, raw_body: bytes | None = None) -> bool:
-    """Apply one RingCentral outbound-status notification (the same
-    message-store Subscription feed as handle_inbound — distinguished by
-    ``direction == "Outbound"``, see route_webhook_event). Idempotent: a
-    stale/out-of-order notification never regresses the row. Returns False
-    when the id is unknown.
+# ── SMS-2: outbound status ───────────────────────────────────────────────────
+#: Outbound rows whose status can still move (RC-BE-1 read-back).
+_PENDING_STATUSES = ("queued", "sending", "sent")
 
-    RingCentral's terminal-failure statuses ("DeliveryFailed",
-    "SendingFailed") have no confirmed accompanying error-code/message
-    fields the way Twilio's ErrorCode/ErrorMessage form params did — this
-    account has never reached a failed send (TCR-blocked before that point),
-    so that part is unverified; best-effort field names only, re-check once
-    a real failure can be observed."""
+
+def handle_status(db: Session, message: dict[str, Any], *, raw_body: bytes | None = None) -> bool:
+    """Apply one outbound message's current RingCentral state — a message
+    read back with ``GET message-store/{id}`` (:func:`sweep_pending_statuses`)
+    or a message-shaped notification. Idempotent: a stale/out-of-order
+    status never regresses the row. Returns False when the id is unknown.
+
+    RingCentral's ``messageStatus`` is mapped onto the app vocabulary
+    (``ringcentral_client.canonical_status``: DeliveryFailed → undelivered,
+    SendingFailed → failed). Failure detail comes from ``deliveryErrorCode``
+    (``GetMessageInfoResponse``); ``errorCode``/``errorMessage`` are read too
+    in case a payload carries them. Re-check against a real failure once TCR
+    clears — this account has never reached one."""
     sid = str(message.get("id") or "").strip()
-    status = str(message.get("messageStatus") or "").strip().lower()
+    raw_status = str(message.get("messageStatus") or "").strip()
+    status = ringcentral_client.canonical_status(raw_status)
     if not sid or not status:
         return False
     row = db.execute(select(SmsMessage).where(SmsMessage.twilio_sid == sid)).scalar_one_or_none()
     if row is None:
-        logger.info("Status notification for unknown id %s (%s)", sid, status)
+        logger.info("Status notification for unknown id %s (%s)", sid, raw_status)
         return False
     now = _now()
     incoming, current = status_rank(status), status_rank(row.send_status)
@@ -963,14 +1280,25 @@ def handle_status(db: Session, message: dict[str, Any], *, raw_body: bytes | Non
     if status == "delivered" and row.delivered_on is None:
         row.delivered_on = now
         changed = True
-    if status in ("deliveryfailed", "sendingfailed"):
-        code = message.get("errorCode") or message.get("messageStatusReason")
-        if code:
+    if status in ("undelivered", "failed"):
+        code = (message.get("deliveryErrorCode") or message.get("errorCode")
+                or message.get("messageStatusReason"))
+        if code and str(code)[:20] != row.error_code:
             row.error_code = str(code)[:20]
+            changed = True
         msg = message.get("errorMessage") or message.get("statusReason")
         if msg:
             row.error_message = str(msg)[:1000]
-        changed = True
+            changed = True
+        elif not row.error_message:
+            row.error_message = (
+                "The carrier could not deliver this text" if status == "undelivered"
+                else "RingCentral could not send this text"
+            )
+            changed = True
+    segments = message.get("segmentCount")
+    if segments is not None and row.segments != segments:
+        row.segments = int(segments)
     row.status_payload_hash = _sha256(raw_body) if raw_body is not None else _sha256(
         str(sorted(message.items())))
     row.updated_at = now
@@ -979,6 +1307,74 @@ def handle_status(db: Session, message: dict[str, Any], *, raw_body: bytes | Non
         db.refresh(row)
         sms_events.announce_status(row)
     return True
+
+
+def handle_message_store_change(db: Session, body: dict[str, Any]) -> dict[str, int]:
+    """A ``MessageEventBody`` change summary (RC-BE-1). It carries no
+    message fields, only ``changes[{type, newCount, updatedCount}]`` — so on
+    any SMS change the pending outbound rows are read back from RingCentral."""
+    changes = body.get("changes") or []
+    sms_changed = any(
+        isinstance(c, dict) and str(c.get("type") or "").lower() == "sms"
+        and (c.get("updatedCount") or c.get("newCount"))
+        for c in changes
+    )
+    if not sms_changed:
+        return {"checked": 0, "updated": 0, "errors": 0}
+    return sweep_pending_statuses(db)
+
+
+def sweep_pending_statuses(
+    db: Session, *, limit: int | None = None, max_age_hours: int | None = None,
+) -> dict[str, Any]:
+    """Read back outbound texts still ``queued``/``sent`` (RC-BE-1).
+
+    RingCentral's message-store feed says *that* something changed, not
+    *what*, so each pending row is fetched with ``GET message-store/{id}``
+    (usage group Light). Bounded by ``RC_STATUS_SWEEP_LIMIT`` rows (oldest
+    first) sent within ``RC_STATUS_SWEEP_MAX_AGE_HOURS``; stops at the first
+    rate-limit so the penalty window is not extended. Runs on every SMS
+    change notification and from ``POST /sms/maintenance/run`` (the safety
+    net when a notification is missed)."""
+    out: dict[str, Any] = {"checked": 0, "updated": 0, "errors": 0}
+    if not ringcentral_client.is_configured():
+        out["status"] = "not_configured"
+        return out
+    limit = limit or settings.RC_STATUS_SWEEP_LIMIT
+    max_age = max_age_hours or settings.RC_STATUS_SWEEP_MAX_AGE_HOURS
+    cutoff = _now() - timedelta(hours=max_age)
+    rows = db.execute(
+        select(SmsMessage)
+        .where(
+            SmsMessage.direction == "outbound",
+            SmsMessage.twilio_sid.is_not(None),
+            SmsMessage.send_status.in_(_PENDING_STATUSES),
+            SmsMessage.sent_at >= cutoff,
+        )
+        .order_by(SmsMessage.sent_at.asc())
+        .limit(limit)
+    ).scalars().all()
+    for row in rows:
+        before = (row.send_status, row.error_code)
+        out["checked"] += 1
+        try:
+            message = ringcentral_client.get_message(row.twilio_sid)
+        except RingCentralError as exc:
+            out["errors"] += 1
+            if exc.status_code == 429:
+                out["status"] = "rate_limited"
+                out["retry_after"] = exc.retry_after
+                break
+            logger.warning("RingCentral status read-back failed for %s: %s", row.twilio_sid, exc.message)
+            continue
+        if not message:
+            continue
+        handle_status(db, message)
+        db.refresh(row)
+        if (row.send_status, row.error_code) != before:
+            out["updated"] += 1
+    out.setdefault("status", "ok")
+    return out
 
 
 # ── SMS-6: inbox CRUD + enrichment ───────────────────────────────────────────
@@ -991,7 +1387,8 @@ class SmsMessageCRUD(CRUDBase[SmsMessage]):
     """Generic ``/sms-messages`` resource with the inbox filters (SMS-6) and
     the invariants a hand-posted row must satisfy (the FE's log-only fallback)."""
 
-    custom_filter_fields = ("date_from", "date_to", "unmatched", "has_reply", "unread_replies")
+    custom_filter_fields = ("date_from", "date_to", "unmatched", "has_reply", "unread_replies",
+                            "has_action")
 
     def _extra_list_clauses(self, filters: dict[str, Any]) -> list:
         clauses: list = []
@@ -1015,6 +1412,10 @@ class SmsMessageCRUD(CRUDBase[SmsMessage]):
         if filters.get("unread_replies"):
             clauses.append(SmsMessage.reply_text.isnot(None))
             clauses.append(SmsMessage.is_read.is_(False))
+        has_action = filters.get("has_action")
+        if has_action is not None:
+            clauses.append(SmsMessage.action_taken.isnot(None) if has_action
+                           else SmsMessage.action_taken.is_(None))
         return clauses
 
     @staticmethod
@@ -1039,7 +1440,50 @@ class SmsMessageCRUD(CRUDBase[SmsMessage]):
         for key in ("sent_phone", "reply_phone", "from_phone"):
             if out.get(key):
                 out[key] = normalize_e164(out[key]) or out[key]
+        # SMS-AUTO-4: documented aliases fold onto the stored vocabulary (the
+        # schema Literal already refused anything else).
+        if out.get("reply_intent") is not None:
+            ri = canonical_reply_intent(out["reply_intent"])
+            if ri not in REPLY_INTENTS:
+                raise ValidationError(
+                    f"reply_intent must be one of {', '.join(REPLY_INTENTS)}",
+                    code="sms_invalid_reply_intent",
+                )
+            out["reply_intent"] = ri
+        if out.get("action_taken") is not None:
+            at = str(out["action_taken"]).strip().lower()
+            if at not in ACTIONS_TAKEN:
+                raise ValidationError(
+                    f"action_taken must be one of {', '.join(ACTIONS_TAKEN)}",
+                    code="sms_invalid_action_taken",
+                )
+            out["action_taken"] = at
         return out
+
+    @staticmethod
+    def _stamp_action(payload: dict[str, Any], existing: SmsMessage | None,
+                      actor_id: int | None) -> bool:
+        """SMS-AUTO-2: staff (or the FE stopgap) recording what was done with a
+        reply. Stamps when/who unless sent, and resolves the reply out of the
+        attention queue unless the caller says otherwise. True when the
+        recorded action changed (so the caller announces it)."""
+        if "action_taken" not in payload:
+            return False
+        action = payload["action_taken"]
+        if existing is not None and action == existing.action_taken:
+            return False
+        if action is None:
+            payload.setdefault("action_taken_at", None)
+            payload["action_taken_by"] = None
+            return True
+        if payload.get("action_taken_at") is None:
+            payload["action_taken_at"] = _now()
+        payload["action_taken_by"] = actor_id
+        payload.setdefault("action_error", None)
+        # Any recorded outcome — including "none" (reviewed, no action) —
+        # takes the reply out of the attention queue unless the caller says not.
+        payload.setdefault("needs_attention", False)
+        return True
 
     def create(self, db: Session, data: dict[str, Any], **kwargs: Any) -> SmsMessage:
         payload = self._normalise(data)
@@ -1057,12 +1501,23 @@ class SmsMessageCRUD(CRUDBase[SmsMessage]):
                 payload["reply_received_on"] = _now()
         if not payload.get("message_type"):
             payload["message_type"] = infer_message_type(sent_text, reply_text)
-        return super().create(db, payload, **kwargs)
+        changed = self._stamp_action(payload, None, kwargs.get("created_by"))
+        row = super().create(db, payload, **kwargs)
+        if changed and row.action_taken:
+            sms_events.announce_action(row)
+        return row
 
     def update(self, db: Session, obj_id: Any, data: dict[str, Any], **kwargs: Any) -> SmsMessage:
         payload = self._normalise(data)
+        existing = None
+        if "action_taken" in payload:
+            existing = self.get(db, obj_id, tenant_id=kwargs.get("tenant_id"))
+        changed = self._stamp_action(payload, existing, kwargs.get("updated_by"))
         payload["updated_at"] = _now()
-        return super().update(db, obj_id, payload, **kwargs)
+        row = super().update(db, obj_id, payload, **kwargs)
+        if changed and row.action_taken:
+            sms_events.announce_action(row)
+        return row
 
 
 def enrich_sms_messages(db: Session, items, tenant_id=None) -> None:  # noqa: ANN001, ARG001
@@ -1076,6 +1531,7 @@ def enrich_sms_messages(db: Session, items, tenant_id=None) -> None:  # noqa: AN
     office_ids = {r.office_id for r in rows if r.office_id is not None}
     template_ids = {r.template_id for r in rows if getattr(r, "template_id", None) is not None}
     actor_ids = {r.created_by for r in rows if r.created_by is not None}
+    actor_ids |= {r.action_taken_by for r in rows if getattr(r, "action_taken_by", None) is not None}
     patients: dict[int, Patient] = {}
     if patient_ids:
         patients = {p.id: p for p in db.execute(select(Patient).where(Patient.id.in_(patient_ids))).scalars()}
@@ -1095,6 +1551,8 @@ def enrich_sms_messages(db: Session, items, tenant_id=None) -> None:  # noqa: AN
         r.office_name = offices.get(r.office_id) if r.office_id is not None else None
         r.template_name = templates.get(r.template_id) if getattr(r, "template_id", None) is not None else None
         r.created_by_name = names.get(r.created_by) if r.created_by is not None else None
+        r.action_taken_by_name = (names.get(r.action_taken_by)
+                                  if getattr(r, "action_taken_by", None) is not None else None)
 
 
 def inbox_summary(db: Session, tenant_id: int, office_id: int | None = None) -> dict[str, Any]:
@@ -1302,6 +1760,10 @@ def metadata() -> dict[str, Any]:
         "sendable_message_types": list(SENDABLE_TYPES),
         "send_statuses": list(SEND_STATUSES),
         "reply_intents": list(REPLY_INTENTS),
+        "reply_intent_aliases": dict(REPLY_INTENT_ALIASES),
+        "actions_taken": list(ACTIONS_TAKEN),
+        "reply_keywords": {k: list(v) for k, v in REPLY_KEYWORDS.items()},
+        "reply_keyword_match": dict(REPLY_KEYWORD_MATCH),
         "directions": list(DIRECTIONS),
         "merge_fields": list(MERGE_FIELDS),
         "max_body_length": MAX_BODY_LENGTH,

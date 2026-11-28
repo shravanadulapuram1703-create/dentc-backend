@@ -20,7 +20,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from app.core.logging import get_logger, request_id_ctx
+from app.core.logging import get_logger, redact_path, request_id_ctx
 
 logger = get_logger("app.errors")
 
@@ -48,6 +48,6 @@ class CatchAllMiddleware(BaseHTTPMiddleware):
             request_id = getattr(request.state, "request_id", None) or request_id_ctx.get()
             logger.exception(
                 "Unhandled error on %s %s (req=%s): %s",
-                request.method, request.url.path, request_id, exc,
+                request.method, redact_path(request.url.path), request_id, exc,
             )
             return JSONResponse(status_code=500, content=_error_body(request_id))
