@@ -24,6 +24,17 @@ class TokenResponse(BaseModel):
     refresh_token: str
     token_type: str = "bearer"
     expires_in: int = Field(..., description="Access-token lifetime in seconds")
+    # Session policy — the client drives automatic logoff from these, so the
+    # values live server-side and change without a frontend release.
+    idle_timeout_seconds: int = Field(
+        ..., description="Sign the user out after this much inactivity (HIPAA automatic logoff)"
+    )
+    idle_warning_seconds: int = Field(
+        ..., description="Show the 'still there?' warning this long before the idle logout"
+    )
+    session_expires_at: UtcDatetime = Field(
+        ..., description="Absolute end of this login session; refresh is refused after it"
+    )
 
 
 class UserRead(ORMModel):

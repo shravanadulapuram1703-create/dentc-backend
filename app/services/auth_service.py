@@ -7,7 +7,7 @@ are JWTs; the refresh-token whitelist and access-token blacklist live in Redis
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
@@ -91,15 +91,43 @@ def verify_user_credentials(db: Session, username: str, password: str) -> User:
     return user
 
 
-def issue_tokens(user: User) -> TokenResponse:
-    claims = {"tenant_id": user.tenant_id, "role": user.role}
+def _absolute_max_seconds() -> int:
+    return settings.SESSION_ABSOLUTE_MAX_HOURS * 3600
+
+
+def _idle_backstop_seconds() -> int:
+    """Oldest a refresh token may be when presented. An active client renews
+    about once per access-token lifetime, so anything older means nobody used
+    the session for at least the idle timeout."""
+    return _access_ttl_seconds() + settings.SESSION_IDLE_TIMEOUT_MINUTES * 60
+
+
+def issue_tokens(user: User, auth_time: int | None = None) -> TokenResponse:
+    """Mint an access/refresh pair. ``auth_time`` is the epoch second the user
+    actually authenticated; it rides on every rotated refresh token so the
+    absolute session limit counts from the login, never from the last renewal."""
+    now = int(datetime.now(timezone.utc).timestamp())
+    auth_time = auth_time or now
+    session_end = auth_time + _absolute_max_seconds()
+    claims = {"tenant_id": user.tenant_id, "role": user.role, "auth_time": auth_time}
     access, _ = create_access_token(user.id, claims)
-    refresh, refresh_jti = create_refresh_token(user.id, {"tenant_id": user.tenant_id})
-    redis_store.store_refresh_token(user.id, refresh_jti, _refresh_ttl_seconds())
+    # The refresh token never outlives the session it belongs to.
+    # (-5 s: the token reads the clock again when it is minted, and its ``exp``
+    # must still land at or before the session end.)
+    refresh_ttl = max(1, min(_refresh_ttl_seconds(), session_end - now - 5))
+    refresh, refresh_jti = create_refresh_token(
+        user.id,
+        {"tenant_id": user.tenant_id, "auth_time": auth_time},
+        expires_delta=timedelta(seconds=refresh_ttl),
+    )
+    redis_store.store_refresh_token(user.id, refresh_jti, refresh_ttl)
     return TokenResponse(
         access_token=access,
         refresh_token=refresh,
         expires_in=_access_ttl_seconds(),
+        idle_timeout_seconds=settings.SESSION_IDLE_TIMEOUT_MINUTES * 60,
+        idle_warning_seconds=settings.SESSION_IDLE_WARNING_SECONDS,
+        session_expires_at=datetime.fromtimestamp(session_end, tz=timezone.utc),
     )
 
 
@@ -152,12 +180,30 @@ def refresh(db: Session, refresh_token: str) -> TokenResponse:
     jti = payload.get("jti", "")
     if not redis_store.is_refresh_token_valid(user_id, jti):
         raise UnauthorizedError("Refresh token revoked or expired", code="invalid_refresh")
+    now = int(datetime.now(timezone.utc).timestamp())
+    issued_at = int(payload.get("iat") or now)
+    # Tokens minted before session policy existed carry no auth_time; their
+    # issue time is the best available stand-in for the login.
+    auth_time = int(payload.get("auth_time") or issued_at)
+    if now - auth_time > _absolute_max_seconds():
+        redis_store.revoke_refresh_token(user_id, jti)
+        raise UnauthorizedError(
+            "Session reached its maximum length; please sign in again",
+            code="session_expired",
+        )
+    if now - issued_at > _idle_backstop_seconds():
+        redis_store.revoke_refresh_token(user_id, jti)
+        raise UnauthorizedError(
+            "Signed out after a period of inactivity; please sign in again",
+            code="session_idle_timeout",
+        )
     user = db.get(User, int(user_id)) if user_id else None
     if user is None or not user.is_active:
         raise UnauthorizedError("User not found or inactive", code="invalid_user")
-    # Rotate: revoke the presented refresh token, then mint a fresh pair.
-    redis_store.revoke_refresh_token(user_id, jti)
-    return issue_tokens(user)
+    # Rotate: retire the presented refresh token (after a short grace, so a
+    # second tab racing on the same token is not logged out), mint a new pair.
+    redis_store.revoke_refresh_token(user_id, jti, settings.REFRESH_REUSE_GRACE_SECONDS)
+    return issue_tokens(user, auth_time=auth_time)
 
 
 def logout(access_payload: dict, refresh_token: str | None = None) -> None:

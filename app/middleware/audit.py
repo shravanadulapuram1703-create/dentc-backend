@@ -128,7 +128,8 @@ def _details_payload(details: dict, body_ids: dict) -> dict:
     # to (``{"ins_plan_id": 58062}`` on a coverage-rule PATCH), and ``changes``
     # is the per-row diff list a bulk write (the coverage PUT) records — the
     # per-plan history read aggregates on both.
-    for key in ("patient_id", "row_id", "before", "after", "scope", "changes"):
+    # ``session`` carries the logout reason (user vs automatic logoff).
+    for key in ("patient_id", "row_id", "before", "after", "scope", "changes", "session"):
         value = details.get(key)
         if value is not None:
             out[key] = value
