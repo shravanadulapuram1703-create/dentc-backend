@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, status
 
 from sqlalchemy import select
 
 from app.api.deps import CurrentUser, DbSession, TenantId, get_token_payload
-from app.core import password_policy
+from app.core import audit_context, password_policy
 from app.db.models import Office, Permission, Tenant, UserOffice
 from app.schemas.auth import (
     ForgotPasswordRequest,
@@ -87,8 +87,14 @@ def refresh(db: DbSession, body: RefreshRequest) -> TokenResponse:
 def logout(
     payload: Annotated[dict, Depends(get_token_payload)],
     refresh_token: Annotated[str | None, Body(embed=True)] = None,
+    reason: Annotated[
+        Literal["user", "idle_timeout", "session_expired"] | None,
+        Body(embed=True, description="Why the session ended; recorded on the audit row"),
+    ] = None,
 ) -> None:
     auth_service.logout(payload, refresh_token)
+    # HIPAA audit: an automatic logoff must be distinguishable from a user's.
+    audit_context.record(session={"logout_reason": reason or "user"})
 
 
 @router.get(

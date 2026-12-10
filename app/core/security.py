@@ -74,12 +74,14 @@ def create_access_token(
 
 
 def create_refresh_token(
-    subject: str | int, extra_claims: dict[str, Any] | None = None
+    subject: str | int,
+    extra_claims: dict[str, Any] | None = None,
+    expires_delta: timedelta | None = None,
 ) -> tuple[str, str]:
     return _create_token(
         subject,
         REFRESH_TOKEN_TYPE,
-        timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
+        expires_delta or timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
         extra_claims,
     )
 

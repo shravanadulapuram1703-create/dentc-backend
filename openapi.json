@@ -127742,6 +127742,23 @@
               }
             ],
             "title": "Refresh Token"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "user",
+                  "idle_timeout",
+                  "session_expired"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "Why the session ended; recorded on the audit row"
           }
         },
         "type": "object",
@@ -219848,13 +219865,32 @@
             "type": "integer",
             "title": "Expires In",
             "description": "Access-token lifetime in seconds"
+          },
+          "idle_timeout_seconds": {
+            "type": "integer",
+            "title": "Idle Timeout Seconds",
+            "description": "Sign the user out after this much inactivity (HIPAA automatic logoff)"
+          },
+          "idle_warning_seconds": {
+            "type": "integer",
+            "title": "Idle Warning Seconds",
+            "description": "Show the 'still there?' warning this long before the idle logout"
+          },
+          "session_expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Session Expires At",
+            "description": "Absolute end of this login session; refresh is refused after it"
           }
         },
         "type": "object",
         "required": [
           "access_token",
           "refresh_token",
-          "expires_in"
+          "expires_in",
+          "idle_timeout_seconds",
+          "idle_warning_seconds",
+          "session_expires_at"
         ],
         "title": "TokenResponse"
       },

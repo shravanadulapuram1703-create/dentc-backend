@@ -55,6 +55,25 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
     REFRESH_TOKEN_EXPIRE_DAYS: int = 14
 
+    # ── Session policy (HIPAA §164.312(a)(2)(iii) automatic logoff) ─────────
+    # The access token is short-lived and silently renewed through
+    # ``/auth/refresh``; these bound the *session* the renewals extend.
+    #  * Idle: the client signs the user out after this much inactivity (the
+    #    primary control, driven by real keyboard/mouse activity). The server
+    #    backstops it: a refresh token presented more than
+    #    ACCESS_TOKEN_EXPIRE_MINUTES + SESSION_IDLE_TIMEOUT_MINUTES after it was
+    #    issued is refused (``session_idle_timeout``) — an active client rotates
+    #    it roughly once per access-token lifetime.
+    #  * Absolute: no session outlives this many hours from the login, however
+    #    active (``session_expired``) — a forced re-authentication per shift.
+    SESSION_IDLE_TIMEOUT_MINUTES: int = 15
+    SESSION_IDLE_WARNING_SECONDS: int = 120
+    SESSION_ABSOLUTE_MAX_HOURS: int = 12
+    # A rotated refresh token stays usable this long, so two browser tabs that
+    # hit an expired access token at the same moment both renew instead of the
+    # loser being logged out. Logout always revokes immediately.
+    REFRESH_REUSE_GRACE_SECONDS: int = 30
+
     # ── Login throttling (failed-attempt lockout → HTTP 423) ─────────────────
     # Redis-backed; degrades to "no lockout" when Redis is unavailable.
     LOGIN_MAX_FAILED_ATTEMPTS: int = 5

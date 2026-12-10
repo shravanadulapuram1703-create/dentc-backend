@@ -128,11 +128,22 @@ def is_refresh_token_valid(user_id: int | str, jti: str) -> bool:
         return True
 
 
-def revoke_refresh_token(user_id: int | str, jti: str) -> None:
+def revoke_refresh_token(user_id: int | str, jti: str, grace_seconds: int = 0) -> None:
+    """Revoke a refresh token. ``grace_seconds > 0`` (rotation only) leaves it
+    valid for that long instead of deleting it, so a concurrent refresh from a
+    second tab holding the same token still succeeds. Logout passes 0."""
     client = _get_client()
     if client is None:
         return
     try:
+        if grace_seconds > 0:
+            # Only ever shortens: EXPIRE on a key with a shorter TTL left would
+            # extend it, so cap at whatever remains.
+            ttl = client.ttl(_refresh_key(user_id, jti))
+            if ttl is not None and 0 < ttl <= grace_seconds:
+                return
+            client.expire(_refresh_key(user_id, jti), grace_seconds)
+            return
         client.delete(_refresh_key(user_id, jti))
     except RedisError as exc:
         logger.warning("Redis write failed (revoke_refresh_token): %s", exc)
